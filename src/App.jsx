@@ -5,6 +5,11 @@ import {
   DAY_NAMES, todayISO, weekDates, monthCells,
   formatKoreanDate, formatFullDate,
 } from './lib/date.js';
+import {
+  MAX_PHOTOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
+  formatBytes, attachmentsBytes, validateAttachments,
+  compressPhoto, fileToAttachment, linkToAttachment,
+} from './lib/attachments.js';
 
 const SCHOOL_NAME = import.meta.env.VITE_SCHOOL_NAME || '온라인교무실';
 
@@ -31,7 +36,7 @@ function AddToggle({ open, onClick, label }) {
 }
 
 export default function App() {
-  const { mode, user, member, data, actions, authError, signIn, signOut } = useDashboard();
+  const { mode, user, member, data, actions, authError, storageError, signIn, signOut } = useDashboard();
   const today = todayISO();
 
   // 보기 전환: 실연동에서는 역할이 기준, 업무지원팀만 담임 보기로 미리 볼 수 있음
@@ -112,6 +117,7 @@ export default function App() {
       </header>
 
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
+      {storageError && <p className="error banner">{storageError}</p>}
 
       <main className="grid">
         <div className="col col-main">
@@ -139,20 +145,221 @@ export default function App() {
   );
 }
 
+/* ---------- 첨부 (사진·파일·링크) ---------- */
+function AttachmentList({ attachments }) {
+  const [lightbox, setLightbox] = useState(null);
+  if (!attachments?.length) return null;
+  const photos = attachments.filter((a) => a.kind === 'photo');
+  const rest = attachments.filter((a) => a.kind !== 'photo');
+  return (
+    <div className="attachments">
+      {photos.length > 0 && (
+        <div className="attach-photos">
+          {photos.map((a) => (
+            <button
+              key={a.id} type="button" className="attach-thumb"
+              title={`${a.name} 크게 보기`} onClick={() => setLightbox(a)}
+            >
+              <img src={a.dataUrl} alt={a.name} loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      {rest.map((a) => (
+        <div key={a.id} className="attach-row">
+          {a.kind === 'link' ? (
+            <a href={a.url} target="_blank" rel="noreferrer">🔗 {a.name}</a>
+          ) : (
+            <a href={a.dataUrl} download={a.name}>📎 {a.name}</a>
+          )}
+          {a.kind === 'file' && <span className="attach-size">{formatBytes(a.size)}</span>}
+        </div>
+      ))}
+      {lightbox && (
+        <div className="lightbox" role="dialog" aria-label="사진 크게 보기" onClick={() => setLightbox(null)}>
+          <figure onClick={(e) => e.stopPropagation()}>
+            <img src={lightbox.dataUrl} alt={lightbox.name} />
+            <figcaption>
+              <span>{lightbox.name}</span>
+              <a href={lightbox.dataUrl} download={lightbox.name}>내려받기</a>
+              <button type="button" className="btn btn-mini" onClick={() => setLightbox(null)}>닫기</button>
+            </figcaption>
+          </figure>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AttachmentPicker({ attachments, onChange }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkName, setLinkName] = useState('');
+
+  const addAttachments = (next) => {
+    const merged = [...attachments, ...next];
+    const problem = validateAttachments(merged);
+    if (problem) { setError(problem); return false; }
+    setError('');
+    onChange(merged);
+    return true;
+  };
+
+  const onPhotos = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    const room = MAX_PHOTOS - attachments.filter((a) => a.kind === 'photo').length;
+    if (room <= 0) { setError(`사진은 항목당 ${MAX_PHOTOS}장까지 첨부할 수 있어요.`); return; }
+    setBusy(true);
+    try {
+      const compressed = [];
+      for (const file of files.slice(0, room)) compressed.push(await compressPhoto(file));
+      if (files.length > room) setError(`사진은 ${MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.`);
+      addAttachments(compressed);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFiles = async (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    if (!files.length) return;
+    setBusy(true);
+    try {
+      const converted = [];
+      for (const file of files) converted.push(await fileToAttachment(file));
+      addAttachments(converted);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onAddLink = () => {
+    try {
+      if (addAttachments([linkToAttachment(linkUrl, linkName)])) {
+        setLinkUrl(''); setLinkName(''); setLinkOpen(false);
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const remove = (id) => { setError(''); onChange(attachments.filter((a) => a.id !== id)); };
+  const total = attachmentsBytes(attachments);
+
+  return (
+    <div className="attach-picker">
+      <div className="attach-actions">
+        <label className="btn btn-small attach-btn">
+          사진 첨부
+          <input type="file" accept="image/*" multiple hidden onChange={onPhotos} disabled={busy} />
+        </label>
+        <label className="btn btn-small attach-btn">
+          파일 첨부
+          <input type="file" multiple hidden onChange={onFiles} disabled={busy} />
+        </label>
+        <button type="button" className="btn btn-small" onClick={() => setLinkOpen(!linkOpen)}>링크 첨부</button>
+        {busy && <span className="attach-note">첨부 준비 중…</span>}
+        {total > 0 && <span className="attach-note">{formatBytes(total)} / {formatBytes(MAX_TOTAL_BYTES)}</span>}
+      </div>
+      {linkOpen && (
+        <div className="attach-link-form">
+          <input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="링크 주소 (공유드라이브 등)" />
+          <input value={linkName} onChange={(e) => setLinkName(e.target.value)} placeholder="링크 이름 (선택)" />
+          <button type="button" className="btn btn-small" onClick={onAddLink}>링크 추가</button>
+        </div>
+      )}
+      {attachments.length > 0 && (
+        <ul className="attach-draft">
+          {attachments.map((a) => (
+            <li key={a.id}>
+              {a.kind === 'photo'
+                ? <img className="attach-draft-thumb" src={a.dataUrl} alt="" />
+                : <span className="attach-draft-icon">{a.kind === 'link' ? '🔗' : '📎'}</span>}
+              <span className="attach-draft-name">{a.name}</span>
+              {a.kind !== 'link' && <span className="attach-size">{formatBytes(a.size)}</span>}
+              <button type="button" className="slot-x" aria-label={`${a.name} 첨부 삭제`} onClick={() => remove(a.id)}>×</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="attach-note">
+        사진은 자동으로 줄여서 저장해요(최대 {MAX_PHOTOS}장). 파일은 {formatBytes(MAX_FILE_BYTES)} 이하만 직접 첨부되고,
+        큰 파일은 공유드라이브에 올리고 링크로 첨부해 주세요.
+      </p>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
 /* ---------- 할일·전달사항 + 제출 현황 ---------- */
 function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
   const [formOpen, setFormOpen] = useState(false);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [dueDate, setDueDate] = useState(today);
+  const [taskAttachments, setTaskAttachments] = useState([]);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeBody, setNoticeBody] = useState('');
+  const [noticeAttachments, setNoticeAttachments] = useState([]);
+  const [editing, setEditing] = useState(null); // {kind:'notices'|'tasks', id, title, body, dueDate, attachments}
+  const [formError, setFormError] = useState('');
 
   const notices = [...data.notices].sort((a, b) =>
     Number(b.pinned || false) - Number(a.pinned || false) || (b.date || '').localeCompare(a.date || ''));
   const tasks = [...data.tasks].sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
 
   const canToggle = (classId) => canEdit || (view === 'teacher' && classId === myClass);
+
+  const submitEdit = async (e) => {
+    e.preventDefault();
+    if (!editing.title.trim()) return;
+    const problem = validateAttachments(editing.attachments);
+    if (problem) { setFormError(problem); return; }
+    setFormError('');
+    const patch = editing.kind === 'notices'
+      ? { title: editing.title.trim(), body: editing.body.trim(), attachments: editing.attachments }
+      : { title: editing.title.trim(), dueDate: editing.dueDate, attachments: editing.attachments };
+    await actions.updateItem(editing.kind, editing.id, patch);
+    setEditing(null);
+  };
+
+  const editForm = editing && (
+    <form className="inline-form" onSubmit={submitEdit}>
+      <input
+        value={editing.title} required placeholder="제목"
+        onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+      />
+      {editing.kind === 'notices' ? (
+        <input
+          value={editing.body} placeholder="내용 (선택)"
+          onChange={(e) => setEditing({ ...editing, body: e.target.value })}
+        />
+      ) : (
+        <input
+          type="date" value={editing.dueDate} required
+          onChange={(e) => setEditing({ ...editing, dueDate: e.target.value })}
+        />
+      )}
+      <AttachmentPicker
+        attachments={editing.attachments}
+        onChange={(attachments) => setEditing({ ...editing, attachments })}
+      />
+      {formError && <p className="error">{formError}</p>}
+      <span className="head-actions">
+        <button type="submit" className="btn btn-primary">수정 저장</button>
+        <button type="button" className="btn" onClick={() => setEditing(null)}>취소</button>
+      </span>
+    </form>
+  );
 
   return (
     <Panel
@@ -170,9 +377,17 @@ function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
           <div className="notice-text">
             <strong>{n.title}</strong>
             {n.body && <p>{n.body}</p>}
+            <AttachmentList attachments={n.attachments} />
+            {editing?.kind === 'notices' && editing.id === n.id && editForm}
           </div>
           {canEdit && (
-            <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('notices', n.id)}>삭제</button>
+            <span className="head-actions">
+              <button
+                type="button" className="btn btn-mini"
+                onClick={() => setEditing({ kind: 'notices', id: n.id, title: n.title, body: n.body || '', attachments: n.attachments || [] })}
+              >수정</button>
+              <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('notices', n.id)}>삭제</button>
+            </span>
           )}
         </article>
       ))}
@@ -183,12 +398,20 @@ function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!noticeTitle.trim()) return;
-            await actions.addItem('notices', { date: today, title: noticeTitle.trim(), body: noticeBody.trim(), pinned: false });
-            setNoticeTitle(''); setNoticeBody(''); setNoticeOpen(false);
+            const problem = validateAttachments(noticeAttachments);
+            if (problem) { setFormError(problem); return; }
+            setFormError('');
+            await actions.addItem('notices', {
+              date: today, title: noticeTitle.trim(), body: noticeBody.trim(),
+              pinned: false, attachments: noticeAttachments,
+            });
+            setNoticeTitle(''); setNoticeBody(''); setNoticeAttachments([]); setNoticeOpen(false);
           }}
         >
           <input value={noticeTitle} onChange={(e) => setNoticeTitle(e.target.value)} placeholder="전달 제목" required />
           <input value={noticeBody} onChange={(e) => setNoticeBody(e.target.value)} placeholder="내용 (선택)" />
+          <AttachmentPicker attachments={noticeAttachments} onChange={setNoticeAttachments} />
+          {formError && <p className="error">{formError}</p>}
           <button type="submit" className="btn btn-primary">전달 등록</button>
         </form>
       )}
@@ -206,9 +429,17 @@ function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
                   {formatKoreanDate(t.dueDate)}까지 · {done}/{targets.length} 제출
                 </span>
                 {canEdit && (
-                  <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('tasks', t.id)}>삭제</button>
+                  <span className="head-actions">
+                    <button
+                      type="button" className="btn btn-mini"
+                      onClick={() => setEditing({ kind: 'tasks', id: t.id, title: t.title, dueDate: t.dueDate, attachments: t.attachments || [] })}
+                    >수정</button>
+                    <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('tasks', t.id)}>삭제</button>
+                  </span>
                 )}
               </div>
+              <AttachmentList attachments={t.attachments} />
+              {editing?.kind === 'tasks' && editing.id === t.id && editForm}
               <div className="chips">
                 {targets.map((classId) => {
                   const label = CLASSES.find((c) => c.id === classId)?.label || classId;
@@ -238,15 +469,21 @@ function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!title.trim()) return;
+            const problem = validateAttachments(taskAttachments);
+            if (problem) { setFormError(problem); return; }
+            setFormError('');
             await actions.addItem('tasks', {
               title: title.trim(), dueDate,
               targetClasses: CLASSES.map((c) => c.id), submissions: {},
+              attachments: taskAttachments,
             });
-            setTitle(''); setFormOpen(false);
+            setTitle(''); setTaskAttachments([]); setFormOpen(false);
           }}
         >
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="제출할 일 이름" required />
           <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} required />
+          <AttachmentPicker attachments={taskAttachments} onChange={setTaskAttachments} />
+          {formError && <p className="error">{formError}</p>}
           <button type="submit" className="btn btn-primary">할일 등록</button>
         </form>
       )}
