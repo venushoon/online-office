@@ -257,3 +257,42 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ---------- 첨부 ---------- */
+.attachments { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.attach-photos { display: flex; flex-wrap: wrap; gap: 6px; }
+.attach-thumb {
+  border: 1px solid var(--line); border-radius: 8px; padding: 0; overflow: hidden;
+  width: 84px; height: 64px; cursor: zoom-in; background: var(--chip-bg); flex: none;
+}
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-thumb:hover { border-color: var(--accent); }
+.attach-row { display: flex; gap: 8px; align-items: baseline; font-size: 14px; min-width: 0; }
+.attach-row a { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.attach-row a:hover { text-decoration: underline; }
+.attach-size { color: var(--muted); font-size: 12px; flex: none; }
+
+.attach-picker { display: flex; flex-direction: column; gap: 8px; }
+.attach-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.attach-btn { display: inline-flex; align-items: center; cursor: pointer; }
+.attach-note { color: var(--muted); font-size: 12px; margin: 0; }
+.attach-link-form { display: flex; flex-direction: column; gap: 6px; }
+.attach-link-form .btn { align-self: flex-start; }
+.attach-draft { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.attach-draft li {
+  display: flex; gap: 8px; align-items: center; background: #fff;
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 13px;
+}
+.attach-draft-thumb { width: 40px; height: 30px; object-fit: cover; border-radius: 4px; flex: none; }
+.attach-draft-icon { flex: none; }
+.attach-draft-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.lightbox {
+  position: fixed; inset: 0; z-index: 50; background: rgba(20, 28, 24, 0.82);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.lightbox figure { margin: 0; max-width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; gap: 10px; }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 110px); object-fit: contain; border-radius: 8px; background: #fff; }
+.lightbox figcaption { display: flex; gap: 14px; align-items: center; color: #eef3ee; font-size: 14px; flex-wrap: wrap; }
+.lightbox figcaption span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lightbox figcaption a { color: #bcd0c4; }
