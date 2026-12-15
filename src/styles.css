@@ -34,14 +34,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .topbar {
   background: #17352a;
   color: #f4f1e8;
-  padding: 16px 18px;
+  padding: 10px 16px;
   display: flex;
   flex-wrap: wrap;
-  gap: 14px 18px;
-  align-items: stretch;
+  gap: 8px 14px;
+  align-items: center;
 }
 .topbar-brand {
-  flex: none; width: 212px; min-width: 0;
+  flex: none; width: 178px; min-width: 0;
   display: flex; flex-direction: column; justify-content: center;
 }
 .topbar-brand h1 {
@@ -55,7 +55,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 .sync-note { color: #8fb3a0; }
 .topbar-controls {
-  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px;
+  margin-left: auto; max-width: 196px;
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end;
 }
 .topbar-controls .view-switch { padding: 2px; }
 .topbar-controls .view-switch button { padding: 4px 11px; font-size: 11px; line-height: 1.3; }
@@ -588,69 +589,70 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 /* ---------- 상단 공공데이터 띠: 날씨 · 대기질 · 급식 한 패널 ---------- */
 .public-strip {
-  flex: 1 1 835px; min-width: 0;
+  flex: 0 1 705px; min-width: 0;
   display: grid;
-  grid-template-columns: var(--strip-cols, minmax(215px, 250px) minmax(300px, 1fr) minmax(175px, 205px));
+  grid-template-columns: var(--strip-cols, minmax(195px, 215px) minmax(260px, 300px) minmax(165px, 190px));
   background: rgba(255, 255, 255, 0.055);
   border: 1px solid rgba(255, 255, 255, 0.10);
-  border-radius: 14px;
+  border-radius: 12px;
   overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
 .public-strip-empty {
   display: flex; align-items: center; justify-content: center;
-  color: #93aa9c; font-size: 13px; min-height: 96px; padding: 12px 16px;
+  color: #93aa9c; font-size: 13px; min-height: 70px; padding: 8px 14px;
 }
 .strip-sec {
-  padding: 12px 16px; min-width: 0;
-  display: grid; grid-template-rows: 16px 38px 18px; align-content: center;
+  padding: 6px 12px; min-width: 0;
+  display: grid; grid-template-rows: 14px 32px 12px; align-content: center;
 }
 .strip-sec + .strip-sec { border-left: 1px solid rgba(255, 255, 255, 0.09); }
 .strip-lab {
-  font-size: 11px; line-height: 16px; color: #a9c6b6;
+  font-size: 11px; line-height: 14px; color: #a9c6b6;
   display: flex; justify-content: space-between; align-items: center; gap: 8px;
 }
 .strip-lab-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .strip-condition { color: #f2c14e; font-weight: 700; white-space: nowrap; }
 .strip-lab-unit { color: #8fb3a0; white-space: nowrap; }
-.strip-main { height: 38px; display: flex; align-items: center; min-width: 0; }
-.strip-sub { font-size: 11px; line-height: 18px; color: #8fb3a0; white-space: nowrap; }
-.strip-weather-main { gap: 12px; }
-.strip-temp { font-size: 36px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; white-space: nowrap; }
+.strip-main { height: 32px; display: flex; align-items: center; min-width: 0; }
+.strip-sub { font-size: 10.5px; line-height: 12px; color: #8fb3a0; white-space: nowrap; }
+.strip-weather-main { gap: 10px; }
+.strip-temp { font-size: 28px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; white-space: nowrap; }
 .strip-detail {
   display: grid; grid-template-columns: auto auto;
-  column-gap: 14px; row-gap: 4px;
-  font-size: 11px; line-height: 1.3; color: #b9cdc2; white-space: nowrap;
+  column-gap: 10px; row-gap: 2px;
+  font-size: 10.5px; line-height: 1.25; color: #b9cdc2; white-space: nowrap;
 }
 .strip-detail b { color: #f4f1e8; font-weight: 700; }
 .strip-air-grid {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px; align-items: center;
+  gap: 8px; align-items: center;
 }
 .strip-air-item { min-width: 0; }
 .strip-air-name {
-  font-size: 11px; line-height: 1.25; color: #d8e6dd;
+  font-size: 10.5px; line-height: 1.2; color: #d8e6dd;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.strip-air-value { font-size: 19px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
+.strip-air-value { font-size: 16px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
 .strip-air-grade { font-size: 10px; font-weight: 700; margin-left: 4px; }
 .strip-air-grade.good { color: #57c785; }
 .strip-air-grade.normal { color: #f2c14e; }
 .strip-air-grade.bad { color: #f2762e; }
 .strip-air-grade.very-bad { color: #ff7a72; }
-.strip-air-bars { height: 18px; }
-.strip-bar {
-  height: 3px; border-radius: 2px;
-  background: rgba(255, 255, 255, 0.14); overflow: hidden;
+/* 신호등 점: 좋음 초록 · 보통 노랑 · 나쁨 주황 · 매우나쁨 빨강, 해당 등급만 켠다 */
+.strip-air-dots { height: 12px; }
+.strip-dots { display: flex; gap: 4px; align-items: center; }
+.strip-dots i {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
 }
-.strip-bar i { display: block; height: 3px; border-radius: 2px; background: #8fb3a0; }
-.strip-bar i.good { background: #57c785; }
-.strip-bar i.normal { background: #f2c14e; }
-.strip-bar i.bad { background: #f2762e; }
-.strip-bar i.very-bad { background: #ff7a72; }
+.strip-dots i.on.good { background: #57c785; box-shadow: 0 0 6px rgba(87, 199, 133, 0.65); }
+.strip-dots i.on.normal { background: #f2c14e; box-shadow: 0 0 6px rgba(242, 193, 78, 0.65); }
+.strip-dots i.on.bad { background: #f2762e; box-shadow: 0 0 6px rgba(242, 118, 46, 0.65); }
+.strip-dots i.on.very-bad { background: #ff7a72; box-shadow: 0 0 6px rgba(255, 122, 114, 0.65); }
 .strip-meal {
   flex-direction: column; align-items: flex-start; justify-content: center;
-  font-size: 11px; line-height: 1.7; color: #f4f1e8; word-break: keep-all;
+  font-size: 11px; line-height: 1.4; color: #f4f1e8; word-break: keep-all;
 }
 .strip-meal span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 @media (max-width: 900px) {
@@ -659,7 +661,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .strip-sec + .strip-sec {
     border-left: 0; border-top: 1px solid rgba(255, 255, 255, 0.09);
   }
-  .strip-air-grid { gap: 10px; }
+  .strip-air-grid { gap: 8px; }
+  .topbar-controls { margin-left: 0; max-width: none; flex: 1 1 100%; justify-content: flex-start; }
 }
 
 /* ---------- 설정 묶음 접기 ---------- */
