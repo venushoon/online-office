@@ -13,13 +13,23 @@ export const CLASSES = [
 
 export const ROOMS = ['체육관', '과학실', '음악실', '컴퓨터실', '도서관', '다목적실'];
 
+// 시정표 기본값: 초등학교 40분 수업 예시 (설정에서 학교별로 편집 가능)
+export const DEFAULT_PERIODS = [
+  { id: 'p1', label: '1교시', start: '09:00', end: '09:40' },
+  { id: 'p2', label: '2교시', start: '09:50', end: '10:30' },
+  { id: 'p3', label: '3교시', start: '10:40', end: '11:20' },
+  { id: 'p4', label: '4교시', start: '11:30', end: '12:10' },
+  { id: 'p5', label: '5교시', start: '13:00', end: '13:40' },
+  { id: 'p6', label: '6교시', start: '13:50', end: '14:30' },
+];
+
 export const DEFAULT_SETTINGS = {
   schoolName: '', // 비어 있으면 VITE_SCHOOL_NAME 또는 기본 제목 사용
   defaultEventView: 'week',
   useClassCheck: false,
   classes: CLASSES,
   rooms: ROOMS,
-  reservationUnitMinutes: 30,
+  periods: DEFAULT_PERIODS,
   admins: [{ name: '관리자(예시)', email: 'admin@example.kr' }],
 };
 
@@ -75,7 +85,7 @@ export function makeSeed() {
     },
   ];
 
-  // 공문 안내: 마감일 기준으로 날짜 행에 표시, 지난 마감은 흐리게 아래로
+  // 공문 안내: 마감일 기준으로 날짜 행에 표시, 마감 지난 항목은 화면에 표시하지 않음
   const documents = [
     {
       id: uid(), title: '겨울방학 돌봄교실 운영 계획 제출', dueDate: today,
@@ -92,7 +102,7 @@ export function makeSeed() {
     },
     {
       id: uid(), title: '11월 급식 운영 보고', dueDate: addDays(today, -8),
-      body: '제출이 끝난 공문 예시예요. 마감일이 지나면 이렇게 흐려져 아래로 내려갑니다.',
+      body: '제출이 끝난 공문 예시예요. 마감일이 지난 항목은 화면에 표시되지 않아요.',
     },
   ];
 
@@ -102,11 +112,12 @@ export function makeSeed() {
     { id: uid(), date: addDays(today, 1), name: '박교사', reason: '수업 컨설팅', place: '인근 초등학교', time: '14:00~16:00' },
   ];
 
+  // 특별실 예약: 시정표 교시 단위 (start/end는 겹침 검사용 교시 시각)
   const reservations = [
-    { id: uid(), room: '체육관', date: today, start: '10:00', end: '11:30', classLabel: '4학년', purpose: '체육 수업' },
-    { id: uid(), room: '체육관', date: today, start: '13:00', end: '14:00', classLabel: '6학년', purpose: '배구 연습' },
-    { id: uid(), room: '과학실', date: today, start: '09:00', end: '10:00', classLabel: '5학년', purpose: '실험 수업' },
-    { id: uid(), room: '도서관', date: addDays(today, 1), start: '10:30', end: '11:30', classLabel: '1학년', purpose: '독서 행사' },
+    { id: uid(), room: '체육관', date: today, startPeriodId: 'p2', endPeriodId: 'p3', startPeriodLabel: '2교시', endPeriodLabel: '3교시', start: '09:50', end: '11:20', classLabel: '4학년', purpose: '체육 수업' },
+    { id: uid(), room: '체육관', date: today, startPeriodId: 'p5', endPeriodId: 'p5', startPeriodLabel: '5교시', endPeriodLabel: '5교시', start: '13:00', end: '13:40', classLabel: '6학년', purpose: '배구 연습' },
+    { id: uid(), room: '과학실', date: today, startPeriodId: 'p1', endPeriodId: 'p1', startPeriodLabel: '1교시', endPeriodLabel: '1교시', start: '09:00', end: '09:40', classLabel: '5학년', purpose: '실험 수업' },
+    { id: uid(), room: '도서관', date: addDays(today, 1), startPeriodId: 'p3', endPeriodId: 'p3', startPeriodLabel: '3교시', endPeriodLabel: '3교시', start: '10:40', end: '11:20', classLabel: '1학년', purpose: '독서 행사' },
   ];
 
   const meetings = [

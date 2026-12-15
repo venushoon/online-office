@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { isFirebaseConfigured, loadFirebase } from './firebase.js';
-import { makeSeed, DEFAULT_SETTINGS } from './seed.js';
+import { makeSeed, DEFAULT_SETTINGS, DEFAULT_PERIODS } from './seed.js';
 import { uid } from './date.js';
 
 const STORAGE_KEY = 'online-office-demo-v1';
@@ -15,6 +15,23 @@ function loadDemo() {
       if (!Array.isArray(parsed.documents)) parsed.documents = [];
       if (!Array.isArray(parsed.driveFolders)) parsed.driveFolders = makeSeed().driveFolders;
       parsed.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(parsed.settings || {}) };
+      // 예약 시간 단위 → 시정표(교시) 보정
+      delete parsed.settings.reservationUnitMinutes;
+      if (!Array.isArray(parsed.settings.periods) || parsed.settings.periods.length === 0) {
+        parsed.settings.periods = structuredClone(DEFAULT_PERIODS);
+      }
+      // 시간 단위 기존 예약은 시정표 교시로 보정 (시각이 겹치는 교시 범위)
+      const periods = parsed.settings.periods;
+      (parsed.reservations || []).forEach((r) => {
+        if (r.startPeriodId || !r.start || !r.end) return;
+        const overlapping = periods.filter((pd) => r.start < pd.end && pd.start < r.end);
+        const first = overlapping[0] || periods[periods.length - 1];
+        const last = overlapping[overlapping.length - 1] || first;
+        if (first && last) {
+          r.startPeriodId = first.id; r.endPeriodId = last.id;
+          r.startPeriodLabel = first.label; r.endPeriodLabel = last.label;
+        }
+      });
       // 행사 제목만 표시, 공문 대상·할일별 제출 토글 제거 보정
       (parsed.events || []).forEach((e) => { delete e.time; delete e.place; });
       (parsed.documents || []).forEach((d) => { delete d.target; });
@@ -173,10 +190,15 @@ export function useDashboard() {
     },
     async saveSettings(patch) {
       if (mode === 'demo') {
-        mutateDemo((d) => { d.settings = { ...d.settings, ...patch }; return d; });
+        mutateDemo((d) => {
+          d.settings = { ...d.settings, ...patch };
+          delete d.settings.reservationUnitMinutes;
+          return d;
+        });
       } else {
-        await fsWrite(async ({ doc, setDoc }, db) => {
-          await setDoc(doc(db, 'settings', 'app'), patch, { merge: true });
+        await fsWrite(async ({ doc, setDoc, deleteField }, db) => {
+          await setDoc(doc(db, 'settings', 'app'),
+            { ...patch, reservationUnitMinutes: deleteField() }, { merge: true });
         });
       }
     },

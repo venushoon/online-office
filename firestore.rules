@@ -111,7 +111,9 @@ service cloud.firestore {
       allow delete: if isMember();
     }
     // 출장·회의록·특별실 예약: 구성원 전원 쓰기
-    // 주의: 예약 시간 중복은 규칙만으로 막을 수 없어 화면에서 검사합니다.
+    // 예약은 시정표 교시 단위(startPeriodId/endPeriodId + 겹침 검사용 start/end 시각).
+    // 시정표(settings/app의 periods)는 관리자만 바꾸고, 구성원은 읽기만 합니다.
+    // 주의: 예약 교시 중복은 규칙만으로 막을 수 없어 화면에서 검사합니다.
     match /trips/{id} {
       allow read: if isMember();
       allow write: if isMember();

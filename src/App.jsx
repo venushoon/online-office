@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDashboard } from './lib/useDashboard.js';
-import { CLASSES, ROOMS } from './lib/seed.js';
+import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
   DAY_NAMES, todayISO, weekDates, monthCells,
   formatKoreanDate, formatFullDate,
@@ -12,6 +12,49 @@ import {
 } from './lib/attachments.js';
 
 const SCHOOL_NAME = import.meta.env.VITE_SCHOOL_NAME || '온라인교무실';
+
+/* ---------- 시정표(교시) ---------- */
+function getPeriods(settings) {
+  return settings?.periods?.length ? settings.periods : DEFAULT_PERIODS;
+}
+// 시간 단위 기존 예약을 시정표 교시 범위로 환산
+function inferPeriodRange(reservation, periods) {
+  const byId = (id) => periods.find((pd) => pd.id === id);
+  let first = byId(reservation?.startPeriodId);
+  let last = byId(reservation?.endPeriodId);
+  if ((!first || !last) && reservation?.start && reservation?.end) {
+    const overlapping = periods.filter((pd) => reservation.start < pd.end && pd.start < reservation.end);
+    first = first || overlapping[0];
+    last = last || overlapping[overlapping.length - 1];
+  }
+  if (!first && !last) return null;
+  first = first || last;
+  last = last || first;
+  if (periods.indexOf(first) > periods.indexOf(last)) [first, last] = [last, first];
+  return { first, last };
+}
+function periodRangeLabel(firstLabel, lastLabel) {
+  if (!firstLabel) return '';
+  if (!lastLabel || firstLabel === lastLabel) return firstLabel;
+  const a = /^(\d+)교시$/.exec(firstLabel);
+  const b = /^(\d+)교시$/.exec(lastLabel);
+  if (a && b) return `${a[1]}~${b[1]}교시`;
+  return `${firstLabel}~${lastLabel}`;
+}
+function reservationLabel(reservation, periods) {
+  const range = inferPeriodRange(reservation, periods);
+  if (range) return periodRangeLabel(range.first.label, range.last.label);
+  if (reservation.startPeriodLabel) {
+    return periodRangeLabel(reservation.startPeriodLabel, reservation.endPeriodLabel);
+  }
+  return reservation.start && reservation.end ? `${reservation.start}~${reservation.end}` : '';
+}
+// 겹침 검사용 시각 범위: 시정표가 바뀌어도 교시 기준으로 다시 계산
+function reservationTimeRange(reservation, periods) {
+  const range = inferPeriodRange(reservation, periods);
+  if (range) return { start: range.first.start, end: range.last.end };
+  return { start: reservation.start || '', end: reservation.end || '' };
+}
 
 function Panel({ title, badge, children, action, className = '' }) {
   return (
@@ -380,12 +423,26 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
     name: item?.name || '', reason: item?.reason || '', place: item?.place || '',
     time: item?.time || '', agenda: item?.agenda || '', decision: item?.decision || '',
     room: item?.room || settings.rooms?.[0] || ROOMS[0],
-    start: item?.start || '10:00', end: item?.end || '11:00',
+    startPeriodId: '', endPeriodId: '',
     classLabel: item?.classLabel || classes[0]?.label || '1학년', purpose: item?.purpose || '',
     attachments: item?.attachments || [],
   }));
+  const periods = getPeriods(settings);
   const [error, setError] = useState('');
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  useEffect(() => {
+    if (kind !== 'reservations') return;
+    setForm((f) => {
+      if (f.startPeriodId && f.endPeriodId) return f;
+      const range = item ? inferPeriodRange(item, periods) : null;
+      return {
+        ...f,
+        startPeriodId: range?.first.id || periods[0]?.id || '',
+        endPeriodId: range?.last.id || periods[0]?.id || '',
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const hasAttachments = ['notices', 'tasks', 'documents'].includes(kind);
 
   const submit = async (e) => {
@@ -409,12 +466,25 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
     } else if (kind === 'meetings') {
       payload = { title: form.title.trim(), agenda: form.agenda.trim(), decision: form.decision.trim(), date: form.date, done: Boolean(form.decision.trim()) };
     } else if (kind === 'reservations') {
-      payload = { room: form.room, date: form.date, start: form.start, end: form.end, classLabel: form.classLabel, purpose: form.purpose.trim() };
-      if (payload.start >= payload.end) { setError('끝 시간이 시작 시간보다 빨라요.'); return; }
-      const overlaps = data.reservations.some((r) => r.id !== item?.id
-        && r.room === payload.room && r.date === payload.date
-        && payload.start < r.end && r.start < payload.end);
-      if (overlaps) { setError('같은 시간에 이미 예약이 있어요. 다른 시간을 골라 주세요.'); return; }
+      const first = periods.find((pd) => pd.id === form.startPeriodId) || periods[0];
+      const last = periods.find((pd) => pd.id === form.endPeriodId) || first;
+      if (!first || !last) { setError('설정에서 시정표를 먼저 입력해 주세요.'); return; }
+      if (periods.indexOf(first) > periods.indexOf(last)) {
+        setError('종료 교시가 시작 교시보다 빨라요.'); return;
+      }
+      payload = {
+        room: form.room, date: form.date,
+        startPeriodId: first.id, endPeriodId: last.id,
+        startPeriodLabel: first.label, endPeriodLabel: last.label,
+        start: first.start, end: last.end,
+        classLabel: form.classLabel, purpose: form.purpose.trim(),
+      };
+      const overlaps = data.reservations.some((r) => {
+        if (r.id === item?.id || r.room !== payload.room || r.date !== payload.date) return false;
+        const range = reservationTimeRange(r, periods);
+        return payload.start < range.end && range.start < payload.end;
+      });
+      if (overlaps) { setError('같은 교시에 이미 예약이 있어요. 다른 교시를 골라 주세요.'); return; }
     }
     setError('');
     if (editing) await actions.updateItem(kind, item.id, payload);
@@ -472,11 +542,30 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
           <label className="field-label">날짜
             <input type="date" value={form.date} required onChange={(e) => set({ date: e.target.value })} />
           </label>
-          <span className="time-range">
-            <input type="time" step={(settings.reservationUnitMinutes || 30) * 60} value={form.start} required onChange={(e) => set({ start: e.target.value })} />
-            ~
-            <input type="time" step={(settings.reservationUnitMinutes || 30) * 60} value={form.end} required onChange={(e) => set({ end: e.target.value })} />
+          <span className="period-range">
+            <label className="field-label">시작 교시
+              <select value={form.startPeriodId} required
+                onChange={(e) => {
+                  const startPeriodId = e.target.value;
+                  const startIdx = periods.findIndex((pd) => pd.id === startPeriodId);
+                  const endIdx = periods.findIndex((pd) => pd.id === form.endPeriodId);
+                  set({ startPeriodId, endPeriodId: endIdx < startIdx ? startPeriodId : form.endPeriodId });
+                }}>
+                {periods.map((pd) => (
+                  <option key={pd.id} value={pd.id}>{pd.label} ({pd.start}~{pd.end})</option>
+                ))}
+              </select>
+            </label>
+            <span className="period-range-sep">~</span>
+            <label className="field-label">종료 교시
+              <select value={form.endPeriodId} required onChange={(e) => set({ endPeriodId: e.target.value })}>
+                {periods.map((pd) => (
+                  <option key={pd.id} value={pd.id}>{pd.label} ({pd.start}~{pd.end})</option>
+                ))}
+              </select>
+            </label>
           </span>
+          <p className="hint modal-hint">교시 시각은 관리자 설정의 시정표에서 바꿀 수 있어요.</p>
           <label className="field-label">사용 학급·부서
             <select value={form.classLabel} onChange={(e) => set({ classLabel: e.target.value })}>
               {classes.map((c) => <option key={c.id} value={c.label}>{c.label}</option>)}
@@ -529,7 +618,6 @@ function NoticesPanel({ data, actions, openModal }) {
 function deadlineInfo(dueDate, today) {
   if (!dueDate) return { label: '', state: '' };
   const diff = Math.round((new Date(`${dueDate}T00:00:00`) - new Date(`${today}T00:00:00`)) / 86400000);
-  if (diff < 0) return { label: '마감 지남', state: 'past' };
   if (diff === 0) return { label: '오늘 마감', state: 'urgent' };
   if (diff === 1) return { label: '내일 마감', state: 'urgent' };
   return { label: `D-${diff}`, state: '' };
@@ -577,19 +665,16 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
     const map = {};
     const push = (date, item) => { if (date) (map[date] ||= []).push(item); };
     data.events.forEach((ev) => push(ev.date, { kind: 'event', ...ev }));
-    tasks.forEach((t) => push(t.dueDate, { kind: 'task', ...t }));
-    documents.forEach((d) => push(d.dueDate, { kind: 'document', ...d }));
+    // 마감 지난 할일·공문은 화면에 표시하지 않음 (데이터는 그대로 둠)
+    tasks.filter((t) => t.dueDate >= today).forEach((t) => push(t.dueDate, { kind: 'task', ...t }));
+    documents.filter((d) => d.dueDate >= today).forEach((d) => push(d.dueDate, { kind: 'document', ...d }));
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.events, data.tasks, data.documents]);
+  }, [data.events, data.tasks, data.documents, today]);
 
   const week = weekDates(today);
   const weekRows = week.filter((date, i) => i < 5 || (byDate[date] || []).length > 0);
   const monthLabel = `${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`;
-  const overdueItems = [
-    ...tasks.filter((t) => t.dueDate < week[0]).map((t) => ({ kind: 'task', ...t })),
-    ...documents.filter((d) => d.dueDate < week[0]).map((d) => ({ kind: 'document', ...d })),
-  ].sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
 
   const itemActions = (kind, item) => (
     <span className="item-actions">
@@ -600,9 +685,8 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
 
   const renderTask = (item) => {
     const done = classes.filter((c) => item.submissions?.[c.id]).length;
-    const dl = deadlineInfo(item.dueDate, today);
     return (
-      <div key={`task-${item.id}`} className={`cell-item cell-task${dl.state === 'past' ? ' past' : ''}`}>
+      <div key={`task-${item.id}`} className="cell-item cell-task">
         <div className="cell-item-head">
           <strong title={item.title}>{item.title}</strong>
           {settings.useClassCheck && <span className="cell-meta">{done}/{classes.length} 제출</span>}
@@ -619,7 +703,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
   const renderDocument = (item) => {
     const dl = deadlineInfo(item.dueDate, today);
     return (
-      <div key={`document-${item.id}`} className={`cell-item cell-document${dl.state === 'past' ? ' past' : ''}${dl.state === 'urgent' ? ' urgent' : ''}`}>
+      <div key={`document-${item.id}`} className={`cell-item cell-document${dl.state === 'urgent' ? ' urgent' : ''}`}>
         <div className="cell-item-head">
           <strong title={item.title}>{item.title}</strong>
           <span className={`deadline-tag ${dl.state}`}>{dl.label}</span>
@@ -697,17 +781,6 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
                 </div>
               );
             })}
-            {overdueItems.length > 0 && (
-              <div className="overdue-box">
-                <p className="overdue-title">마감 지난 할일·공문</p>
-                {overdueItems.map((item) => (
-                  <div key={`${item.kind}-overdue-${item.id}`} className="overdue-row">
-                    <span className="overdue-date">{formatKoreanDate(item.dueDate)}</span>
-                    <div className="overdue-item">{item.kind === 'task' ? renderTask(item) : renderDocument(item)}</div>
-                  </div>
-                ))}
-              </div>
-            )}
             {settings.useClassCheck && (
               <p className="hint">제출 체크는 학급 칩을 눌러 표시해 주세요.</p>
             )}
@@ -726,7 +799,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
                     {dayItems.slice(0, 4).map((item) => (
                       <div
                         key={`${item.kind}-${item.id}`}
-                        className={`month-event month-${item.kind}${item.kind === 'document' && deadlineInfo(item.dueDate, today).state === 'past' ? ' past' : ''}`}
+                        className={`month-event month-${item.kind}`}
                         title={item.kind === 'event' ? item.title : `${item.kind === 'task' ? '할일' : '공문 마감'} · ${item.title}`}
                       >
                         {item.kind === 'task' ? '할일 · ' : item.kind === 'document' ? '공문 · ' : ''}{item.title}
@@ -777,9 +850,11 @@ function TripsPanel({ data, actions, openModal, today }) {
 function RoomsPanel({ data, actions, openModal, settings, today }) {
   const [date, setDate] = useState(today);
   const rooms = settings.rooms?.length ? settings.rooms : ROOMS;
+  const periods = getPeriods(settings);
   const dayReservations = data.reservations
     .filter((r) => r.date === date)
-    .sort((a, b) => `${a.room}${a.start}`.localeCompare(`${b.room}${b.start}`));
+    .sort((a, b) => `${a.room}${reservationTimeRange(a, periods).start}`
+      .localeCompare(`${b.room}${reservationTimeRange(b, periods).start}`));
   return (
     <Panel
       title="특별실 예약현황판"
@@ -799,8 +874,10 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
               {list.length === 0 && <span className="room-free">예약 없음</span>}
               {list.map((r) => (
                 <span key={r.id} className="slot">
-                  <button type="button" className="slot-main" title="예약 수정" onClick={() => openModal('reservations', r)}>
-                    {r.start}~{r.end} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
+                  <button type="button" className="slot-main"
+                    title={`예약 수정 (${reservationTimeRange(r, periods).start}~${reservationTimeRange(r, periods).end})`}
+                    onClick={() => openModal('reservations', r)}>
+                    {reservationLabel(r, periods)} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
                   </button>
                   <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => actions.deleteItem('reservations', r.id)}>×</button>
                 </span>
@@ -876,7 +953,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     useClassCheck: Boolean(s.useClassCheck),
     classes: (s.classes?.length ? s.classes : CLASSES).map((c) => ({ ...c })),
     rooms: [...(s.rooms?.length ? s.rooms : ROOMS)],
-    reservationUnitMinutes: s.reservationUnitMinutes || 30,
+    periods: getPeriods(s).map((pd) => ({ ...pd })),
     admins: (s.admins || []).map((a) => ({ ...a })),
   }));
   const [folders, setFolders] = useState(() => [...(data.driveFolders || [])]
@@ -904,6 +981,19 @@ function SettingsModal({ data, actions, mode, onClose }) {
     if (!draft.schoolName.trim()) { setError('학교 이름을 입력해 주세요.'); return; }
     if (draft.useClassCheck && classes.length === 0) { setError('학급을 하나 이상 입력해 주세요.'); return; }
     if (rooms.length === 0) { setError('특별실을 하나 이상 입력해 주세요.'); return; }
+    const periods = draft.periods
+      .map((pd) => ({ id: pd.id, label: pd.label.trim(), start: pd.start, end: pd.end }))
+      .filter((pd) => pd.label || pd.start || pd.end);
+    if (periods.length === 0) { setError('시정표에 교시를 하나 이상 입력해 주세요.'); return; }
+    if (periods.some((pd) => !pd.label || !pd.start || !pd.end || pd.start >= pd.end)) {
+      setError('시정표 교시 이름과 시작·종료 시각을 확인해 주세요. 종료 시각은 시작보다 늦어야 해요.'); return;
+    }
+    if (new Set(periods.map((pd) => pd.label)).size !== periods.length) {
+      setError('시정표 교시 이름이 겹쳐요.'); return;
+    }
+    if (periods.some((pd, i) => i > 0 && pd.start < periods[i - 1].end)) {
+      setError('시정표 교시 시각이 겹치거나 순서가 맞지 않아요.'); return;
+    }
     if (cleanFolders.some((f) => !f.name.trim() || !/^https?:\/\/.+/.test(f.url.trim()))) {
       setError('폴더 이름과 http(s)로 시작하는 링크를 입력해 주세요.'); return;
     }
@@ -913,8 +1003,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
         schoolName: draft.schoolName.trim(),
         defaultEventView: draft.defaultEventView,
         useClassCheck: draft.useClassCheck,
-        classes, rooms,
-        reservationUnitMinutes: Number(draft.reservationUnitMinutes),
+        classes, rooms, periods,
         admins,
         adminEmails: admins.map((a) => a.email).filter(Boolean),
       });
@@ -990,14 +1079,35 @@ function SettingsModal({ data, actions, mode, onClose }) {
             () => set({ rooms: move(draft.rooms, i, 1) })))}
           <button type="button" className="btn btn-small settings-add"
             onClick={() => set({ rooms: [...draft.rooms, ''] })}>특별실 추가</button>
-          <label className="field-label">예약 시간 단위
-            <select value={draft.reservationUnitMinutes}
-              onChange={(e) => set({ reservationUnitMinutes: Number(e.target.value) })}>
-              <option value={30}>30분 단위</option>
-              <option value={60}>1시간 단위</option>
-            </select>
-          </label>
           <p className="hint">특별실 이름을 바꾸면 이미 잡힌 예약은 옛 이름으로 남아요. 예약이 없는 시점에 바꾸는 게 좋아요.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>시정표 (특별실 예약 교시)</legend>
+          <p className="hint settings-note">
+            학교 시정표대로 교시별 시작·종료 시각을 입력해 주세요.
+            초등학교 40분, 중학교 45분, 고등학교 50분 수업처럼 학교마다 달라요.
+            예약은 시작 교시~종료 교시로 잡아요.
+          </p>
+          {draft.periods.map((pd, i) => listRow(pd.id,
+            <span className="settings-period-inputs">
+              <input value={pd.label} placeholder="예: 1교시" aria-label="교시 이름"
+                onChange={(e) => set({ periods: draft.periods.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
+              <input type="time" value={pd.start} aria-label={`${pd.label || '교시'} 시작 시각`}
+                onChange={(e) => set({ periods: draft.periods.map((x, j) => (j === i ? { ...x, start: e.target.value } : x)) })} />
+              <span aria-hidden="true">~</span>
+              <input type="time" value={pd.end} aria-label={`${pd.label || '교시'} 종료 시각`}
+                onChange={(e) => set({ periods: draft.periods.map((x, j) => (j === i ? { ...x, end: e.target.value } : x)) })} />
+            </span>,
+            () => set({ periods: draft.periods.filter((_, j) => j !== i) }),
+            () => set({ periods: move(draft.periods, i, -1) }),
+            () => set({ periods: move(draft.periods, i, 1) })))}
+          <button type="button" className="btn btn-small settings-add"
+            onClick={() => set({
+              periods: [...draft.periods, {
+                id: `p${Date.now()}`, label: `${draft.periods.length + 1}교시`, start: '', end: '',
+              }],
+            })}>교시 추가</button>
         </fieldset>
 
         <fieldset>

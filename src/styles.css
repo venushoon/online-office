@@ -41,7 +41,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   align-items: center;
   justify-content: space-between;
 }
-.topbar-title h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+.topbar-title { min-width: 0; }
+.topbar-title h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; overflow-wrap: anywhere; word-break: break-word; }
 .topbar-title p { margin: 2px 0 0; color: #bcd0c4; font-size: 14px; }
 .topbar-right { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .sync-note { color: #bcd0c4; font-size: 13px; }
@@ -127,7 +128,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-bottom: 2px solid var(--board);
   flex-wrap: wrap;
 }
-.panel-head h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+.panel-head h2 { margin: 0; font-size: 17px; letter-spacing: -0.01em; overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .panel-events .panel-head h2 { font-size: 20px; }
 .panel-badge { font-size: 12px; color: var(--muted); }
 .panel-head-spacer { flex: 1; }
@@ -148,6 +149,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 .notice.pinned { background: var(--today-bg); border-left: 4px solid var(--today); }
 .notice-text { flex: 1; min-width: 0; }
+.notice-text strong, .notice-text p { overflow-wrap: anywhere; word-break: break-word; }
 .notice-text p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
 
 .task { padding: 10px 0; border-top: 1px dashed var(--line); }
@@ -155,9 +157,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .task-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .task-head strong { font-size: 15px; }
 .due { color: var(--muted); font-size: 13px; margin-left: auto; }
-.due.overdue { color: var(--danger); font-weight: 700; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.chip {
+.chip { overflow-wrap: anywhere; word-break: break-word; max-width: 100%;
   border: 1px solid var(--line);
   background: #fff;
   border-radius: 999px;
@@ -242,7 +243,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 .cell-document { border-left-color: #7a5aa6; }
 .cell-document.urgent { border-left-color: var(--today); }
-.cell-item.past { opacity: 0.55; }
 .cell-item-head { display: flex; gap: 7px; align-items: baseline; }
 .cell-item-head strong { flex: 1; min-width: 0; }
 .cell-item-head .cell-meta { flex: none; }
@@ -257,7 +257,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .cell-item:hover .item-actions, .cell-item:focus-within .item-actions { opacity: 1; }
 }
 .cell-item .chips.compact { margin-top: 5px; gap: 4px; }
-.chips.compact .chip { padding: 1px 8px; font-size: 12px; }
+.chips.compact .chip { overflow-wrap: anywhere; word-break: break-word; max-width: 100%; padding: 1px 8px; font-size: 12px; }
 .cell-item .inline-form { margin-top: 8px; }
 .attachments.compact { margin-top: 3px; gap: 2px; }
 .attachments.compact .attach-row { font-size: 13px; flex-wrap: nowrap; }
@@ -306,7 +306,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 .row-item:first-child { border-top: 0; }
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.row-main span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.row-main strong, .row-main span { overflow-wrap: anywhere; word-break: break-word; }
+.row-main span { color: var(--muted); font-size: 13px; }
 .row-main a { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .row-main a:hover { text-decoration: underline; }
 .row-side { color: var(--muted); font-size: 13px; flex: none; text-align: right; }
@@ -318,7 +319,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   padding: 8px 0; border-top: 1px dashed var(--line); align-items: start;
 }
 .room-row:first-child { border-top: 0; }
-.room-name { padding-top: 3px; }
+.room-name { padding-top: 3px; overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+.slot { max-width: 100%; }
+.slot-main { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .room-slots { display: flex; flex-wrap: wrap; gap: 6px; }
 .room-free { color: var(--muted); font-size: 13px; padding-top: 3px; }
 .slot {
@@ -332,8 +335,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .meeting { padding: 10px 0; border-top: 1px dashed var(--line); }
 .meeting:first-child { border-top: 0; }
 .meeting-head { display: flex; gap: 10px; align-items: baseline; }
+.meeting-head strong { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .meeting-head .row-side { margin-left: auto; }
-.meeting p { margin: 4px 0 0; font-size: 14px; }
+.meeting p { margin: 4px 0 0; font-size: 14px; overflow-wrap: anywhere; word-break: break-word; }
 .label {
   display: inline-block; font-size: 12px; font-weight: 700; color: var(--muted);
   background: var(--chip-bg); border-radius: 4px; padding: 1px 6px; margin-right: 4px;
@@ -350,6 +354,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 .time-range { display: flex; gap: 8px; align-items: center; }
 .time-range input { flex: 1; }
+.period-range { display: flex; gap: 8px; align-items: flex-end; }
+.period-range .field-label { flex: 1; min-width: 0; }
+.period-range-sep { padding-bottom: 9px; color: var(--muted); }
+.modal-hint { margin: 0; }
+.settings-period-inputs { display: flex; gap: 6px; align-items: center; flex: 1; min-width: 0; }
+.settings-period-inputs input { min-width: 0; }
+.settings-period-inputs input:first-child { flex: 1.2; }
+.settings-period-inputs input[type="time"] { flex: 1; }
 
 /* ---------- 로그인 게이트 ---------- */
 .gate {
@@ -410,7 +422,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .attach-thumb:hover { border-color: var(--accent); }
 .attach-row { display: flex; gap: 8px; align-items: baseline; font-size: 14px; min-width: 0; }
-.attach-row a { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.attach-row a { color: var(--accent); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
 .attach-row a:hover { text-decoration: underline; }
 .attach-size { color: var(--muted); font-size: 12px; flex: none; }
 
@@ -455,23 +467,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   padding: 1px 9px; background: var(--chip-bg); color: var(--muted); line-height: 1.5;
 }
 .deadline-tag.urgent { background: var(--today); color: #fff; }
-.deadline-tag.past { background: var(--chip-bg); color: var(--muted); }
 
-.overdue-box { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
-.overdue-title { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 700; }
-.overdue-row { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
-.overdue-date { flex: none; width: 92px; color: var(--muted); font-size: 13px; padding-top: 3px; }
-.overdue-item { flex: 1; min-width: 0; }
 
 .month-event.month-task { background: #e3efe8; color: var(--accent); font-weight: 600; }
 .month-event.month-document { background: #ece5f5; color: #5d4390; font-weight: 600; }
-.month-event.month-document.past { opacity: 0.55; }
 .month-cell.today .month-event.month-task { background: #e3efe8; }
 .month-cell.today .month-event.month-document { background: #ece5f5; }
 
-@media (max-width: 900px) {
-  .overdue-date { width: 76px; }
-}
 
 /* ---------- 하단 공유드라이브 폴더 카드 ---------- */
 .folder-grid {
@@ -489,7 +491,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   min-width: 0;
 }
 .folder-icon { font-size: 26px; line-height: 1; }
-.folder-name { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.folder-name { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; word-break: break-word; }
 .folder-open { color: var(--accent); font-size: 13px; font-weight: 600; }
 .folder-actions { align-self: flex-end; }
 .folder-card .inline-form { margin-top: 4px; }
@@ -554,7 +556,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 }
 .settings-form legend { font-weight: 700; padding: 0 6px; font-size: 15px; }
 .settings-row { display: flex; gap: 6px; align-items: center; }
-.settings-row > input, .settings-folder-inputs { flex: 1; min-width: 0; }
+.settings-row > input, .settings-folder-inputs, .settings-period-inputs { flex: 1; min-width: 0; }
 .settings-folder-inputs { display: flex; gap: 6px; }
 .settings-folder-inputs input { flex: 1; min-width: 0; }
 .settings-add { align-self: flex-start; }
@@ -562,4 +564,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 @media (max-width: 560px) {
   .modal-backdrop { padding: 16px 10px; }
   .settings-folder-inputs { flex-direction: column; }
+  .settings-period-inputs { flex-wrap: wrap; }
+  .settings-period-inputs input:first-child { flex-basis: 100%; }
 }
