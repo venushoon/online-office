@@ -6,6 +6,20 @@ import { uid } from './date.js';
 const STORAGE_KEY = 'online-office-demo-v1';
 const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reservations', 'meetings', 'driveFolders'];
 
+function friendlyAuthError(error) {
+  const code = error?.code || '';
+  const messages = {
+    'auth/unauthorized-domain': '이 주소가 아직 승인되지 않았어요. 관리자 설정을 확인해 주세요.',
+    'auth/operation-not-allowed': 'Google 로그인이 아직 켜져 있지 않아요. 관리자 설정을 확인해 주세요.',
+    'auth/popup-closed-by-user': '로그인 창이 닫혔어요. 다시 눌러 계정을 선택해 주세요.',
+    'auth/cancelled-popup-request': '로그인이 취소됐어요. 다시 눌러 계정을 선택해 주세요.',
+    'auth/popup-blocked': '브라우저가 로그인 창을 막았어요. 팝업을 허용한 뒤 다시 시도해 주세요.',
+    'auth/network-request-failed': '네트워크 연결을 확인한 뒤 다시 시도해 주세요.',
+  };
+  const message = messages[code] || '로그인하지 못했어요. 잠시 후 다시 시도해 주세요.';
+  return code ? `${message} (${code})` : message;
+}
+
 function loadDemo() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -169,7 +183,7 @@ export function useDashboard() {
       setAuthError('');
       await signInWithPopup(auth, googleProvider);
     } catch (e) {
-      setAuthError(`로그인 실패: ${e.message}`);
+      setAuthError(friendlyAuthError(e));
     }
   }, []);
 

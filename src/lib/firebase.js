@@ -21,11 +21,14 @@ export async function loadFirebase() {
     import('firebase/firestore'),
   ]);
   const app = initializeApp(config);
+  const googleProvider = new GoogleAuthProvider();
+  // 로그인할 때마다 계정 선택 화면을 보여 줘 다른 계정으로도 들어갈 수 있게 함
+  googleProvider.setCustomParameters({ prompt: 'select_account' });
   cached = {
     app,
     auth: getAuth(app),
     db: getFirestore(app),
-    googleProvider: new GoogleAuthProvider(),
+    googleProvider,
   };
   return cached;
 }
