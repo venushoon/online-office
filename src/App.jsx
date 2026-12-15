@@ -280,25 +280,22 @@ function airItem(air, spec) {
   const grade = (raw && typeof raw === 'object' && raw.grade) || airGradeOf(value, spec.cuts);
   return { ...spec, value: value ?? null, grade };
 }
-function weatherIcon(condition = '') {
-  if (condition.includes('눈')) return '🌨️';
-  if (condition.includes('비') || condition.includes('소나기')) return '🌧️';
-  if (condition.includes('흐림')) return '☁️';
-  if (condition.includes('구름')) return '⛅';
-  return '☀️';
+function airBarPct(item) {
+  if (item.value == null || Number.isNaN(Number(item.value))) return 0;
+  const v = Number(item.value);
+  const [c1, c2, c3] = item.cuts;
+  // 등급 구간 안에서 위치를 잡아 막대 길이가 등급과 어긋나지 않게 한다
+  if (v <= c1) return Math.round(8 + (v / c1) * 17);          // 좋음 8~25%
+  if (v <= c2) return Math.round(38 + ((v - c1) / (c2 - c1)) * 20); // 보통 38~58%
+  if (v <= c3) return Math.round(68 + ((v - c2) / (c3 - c2)) * 17); // 나쁨 68~85%
+  return 96;                                                    // 매우나쁨
 }
-function GradeDots({ grade }) {
-  const level = { '좋음': 1, '보통': 2, '나쁨': 3, '매우나쁨': 3 }[grade] || 0;
-  return (
-    <span className="grade-dots" aria-hidden="true">
-      {[1, 2, 3].map((n) => (
-        <span key={n} className={`grade-dot${n === level ? ` on ${AIR_GRADE_CLASS[grade] || ''}` : ''}`} />
-      ))}
-    </span>
-  );
+function mealCalories(calories) {
+  if (!calories) return '';
+  const n = parseFloat(String(calories).replace(/[^0-9.]/g, ''));
+  return Number.isNaN(n) ? String(calories) : `${Math.round(n)}kcal`;
 }
 function PublicDataBar({ publicData, settings, today }) {
-  const [mealOpen, setMealOpen] = useState(false);
   const cfg = settings.publicData || {};
   const showWeather = cfg.showWeather !== false;
   const showAir = cfg.showAir !== false;
@@ -308,73 +305,101 @@ function PublicDataBar({ publicData, settings, today }) {
   const weather = fresh ? publicData.weather : null;
   const air = fresh ? publicData.air : null;
   const meal = fresh ? publicData.meal : null;
-  const hasAny = (showWeather && weather) || (showAir && air) || (showMeal && meal?.menu?.length);
-  if (!hasAny) {
-    return <div className="public-bar public-bar-empty">날씨·급식 불러오는 중</div>;
-  }
+  const hasWeather = showWeather && weather;
+  const hasAir = showAir && air;
   const menu = meal?.menu || [];
+  const hasMeal = showMeal && menu.length > 0;
+  if (!hasWeather && !hasAir && !hasMeal) {
+    return (
+      <div className="public-strip public-strip-empty" aria-label="오늘 날씨·대기질·급식">
+        날씨·급식 불러오는 중
+      </div>
+    );
+  }
   const region = cfg.regionName || air?.regionName || '';
-  const weatherStats = weather ? [
-    ['💧 습도', weather.humidity != null ? `${weather.humidity}%` : null],
-    ['💨 풍속', weather.windSpeed != null ? `${weather.windSpeed} m/s` : null],
-    ['🌡️ 체감', weather.feelsLike != null ? `${weather.feelsLike}°C` : null],
-    ['☀️ 자외선', weather.uvIndex != null ? String(weather.uvIndex) : null],
-  ].filter(([, v]) => v != null) : [];
+  const cols = [
+    hasWeather && 'minmax(215px, 250px)',
+    hasAir && 'minmax(300px, 1fr)',
+    hasMeal && 'minmax(175px, 205px)',
+  ].filter(Boolean).join(' ');
+  const basis = (hasWeather ? 250 : 0) + (hasAir ? 380 : 0) + (hasMeal ? 205 : 0);
+  const weatherDetail = weather ? [
+    ['체감', weather.feelsLike != null ? `${weather.feelsLike}°` : '–'],
+    ['습도', weather.humidity != null ? `${weather.humidity}%` : '–'],
+    ['풍속', weather.windSpeed != null ? String(weather.windSpeed) : '–'],
+    ['자외선', weather.uvIndex != null ? String(weather.uvIndex) : '–'],
+  ] : [];
+  const airItems = hasAir ? AIR_ITEMS.map((spec) => airItem(air, spec)) : [];
+  const mealHalf = Math.ceil(menu.length / 2);
+  const mealLines = [menu.slice(0, mealHalf), menu.slice(mealHalf)].filter((l) => l.length > 0);
   return (
-    <div className="public-cards" aria-label="오늘 날씨·대기질·급식">
-      {showWeather && weather && (
-        <div className="mini-card weather-card"
-          title={[
-            weather.pop != null ? `강수확률 ${weather.pop}%` : '',
-            weather.minTemp != null || weather.maxTemp != null
-              ? `최저 ${weather.minTemp ?? '-'}° · 최고 ${weather.maxTemp ?? '-'}°` : '',
-          ].filter(Boolean).join(' · ') || undefined}>
-          <div className="weather-main">
-            {region && <span className="region-badge">📍 {region}</span>}
-            <span className="weather-temp-row">
-              <span className="weather-icon" aria-hidden="true">{weatherIcon(weather.condition)}</span>
-              <strong className="weather-temp">{weather.temp != null ? `${weather.temp}°C` : '-'}</strong>
-              <span className="weather-condition">{weather.condition}</span>
-            </span>
+    <div className="public-strip" aria-label="오늘 날씨·대기질·급식"
+      style={{ '--strip-cols': cols, flexBasis: `${basis}px` }}>
+      {hasWeather && (
+        <section className="strip-sec"
+          title={weather.pop != null ? `강수확률 ${weather.pop}%` : undefined}>
+          <div className="strip-lab">
+            <span className="strip-lab-name">{region || '날씨'}</span>
+            <b className="strip-condition">{weather.condition}</b>
           </div>
-          {weatherStats.length > 0 && (
-            <div className="weather-stats">
-              {weatherStats.map(([label, value]) => (
-                <span key={label} className="weather-stat">
-                  <span className="weather-stat-label">{label}</span>
-                  <strong>{value}</strong>
-                </span>
+          <div className="strip-main strip-weather-main">
+            <span className="strip-temp">{weather.temp != null ? `${weather.temp}°` : '–'}</span>
+            <span className="strip-detail">
+              {weatherDetail.map(([label, value]) => (
+                <span key={label}>{label} <b>{value}</b></span>
               ))}
-            </div>
-          )}
-        </div>
-      )}
-      {showAir && air && AIR_ITEMS.map((spec) => {
-        const item = airItem(air, spec);
-        return (
-          <div key={spec.key} className="mini-card air-card"
-            title={`${item.label}(${item.sub}) ${item.value ?? '-'} ${item.unit} · ${item.grade || '등급 없음'}`}>
-            <span className="air-label">{item.label}<span className="air-sub">({item.sub})</span></span>
-            <strong className="air-value">{item.value ?? '-'}<span className="air-unit"> {item.unit}</span></strong>
-            <GradeDots grade={item.grade} />
-            <span className={`air-grade ${AIR_GRADE_CLASS[item.grade] || ''}`}>{item.grade || '-'}</span>
-          </div>
-        );
-      })}
-      {showMeal && menu.length > 0 && (
-        <div className="mini-card meal-card">
-          <button type="button" className="meal-card-btn" aria-expanded={mealOpen}
-            onClick={() => setMealOpen(!mealOpen)}>
-            <span className="meal-label">🍚 오늘 급식<span aria-hidden="true">{mealOpen ? ' ▴' : ' ▾'}</span></span>
-            <span className="meal-menu">{menu.slice(0, 3).join(' · ')}{menu.length > 3 ? ' …' : ''}</span>
-          </button>
-          {mealOpen && (
-            <span className="public-meal-pop" role="dialog" aria-label="오늘 급식 전체 메뉴">
-              <strong>오늘 급식{meal.calories ? ` · ${meal.calories}` : ''}</strong>
-              <span>{menu.join(' · ')}</span>
             </span>
-          )}
-        </div>
+          </div>
+          <div className="strip-sub">
+            {weather.minTemp != null || weather.maxTemp != null
+              ? `최저 ${weather.minTemp ?? '–'}° · 최고 ${weather.maxTemp ?? '–'}°`
+              : ''}
+          </div>
+        </section>
+      )}
+      {hasAir && (
+        <section className="strip-sec">
+          <div className="strip-lab">
+            <span className="strip-lab-name">대기질</span>
+            <span className="strip-lab-unit">㎍/㎥ · ppb</span>
+          </div>
+          <div className="strip-main strip-air-grid">
+            {airItems.map((item) => (
+              <div key={item.key} className="strip-air-item"
+                title={`${item.label}(${item.sub}) ${item.value ?? '-'} ${item.unit} · ${item.grade || '등급 없음'}`}>
+                <div className="strip-air-name">{item.label}</div>
+                <div className="strip-air-value">
+                  <span>{item.value ?? '–'}</span>
+                  <span className={`strip-air-grade ${AIR_GRADE_CLASS[item.grade] || ''}`}>
+                    {item.grade || ''}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="strip-sub strip-air-grid strip-air-bars" aria-hidden="true">
+            {airItems.map((item) => (
+              <div key={item.key} className="strip-bar">
+                <i className={AIR_GRADE_CLASS[item.grade] || ''}
+                  style={{ width: `${airBarPct(item)}%` }} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {hasMeal && (
+        <section className="strip-sec">
+          <div className="strip-lab">
+            <span className="strip-lab-name">오늘 급식</span>
+            <span className="strip-lab-unit">{mealCalories(meal.calories)}</span>
+          </div>
+          <div className="strip-main strip-meal">
+            {mealLines.map((line, i) => (
+              <span key={i}>{line.join(' · ')}</span>
+            ))}
+          </div>
+          <div className="strip-sub" aria-hidden="true" />
+        </section>
       )}
     </div>
   );
@@ -426,45 +451,47 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="topbar-title">
+        <div className="topbar-brand">
           <h1>{schoolName}</h1>
-          <p>{formatFullDate(today)}</p>
+          <p className="topbar-date">
+            {formatFullDate(today)}
+            <span className="sync-note">
+              {mode === 'demo' ? ' · 데모' : ` · 동기화 ${data.lastSync || '기록 없음'}`}
+            </span>
+          </p>
+          <div className="topbar-controls">
+            {mode === 'demo' && (
+              <div className="view-switch" role="tablist" aria-label="관리자 보기 전환">
+                <button type="button" role="tab" aria-selected={!demoAdmin}
+                  className={!demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(false)}>일반</button>
+                <button type="button" role="tab" aria-selected={demoAdmin}
+                  className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
+              </div>
+            )}
+            {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
+              <label className="class-select">
+                내 학급
+                <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
+                  {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+              </label>
+            )}
+            {isAdmin && (
+              <button type="button" className="btn btn-ghost btn-pill" onClick={() => setSettingsOpen(true)}>
+                설정
+              </button>
+            )}
+            {mode === 'demo' && (
+              <button type="button" className="btn btn-ghost btn-pill" onClick={actions.resetDemo}>예시 초기화</button>
+            )}
+            {mode === 'firebase' && (
+              <button type="button" className="btn btn-ghost btn-pill" onClick={signOut}>
+                {member?.name || user.email} · 로그아웃
+              </button>
+            )}
+          </div>
         </div>
         <PublicDataBar publicData={data.publicData} settings={settings} today={today} />
-        <div className="topbar-right">
-          <span className="sync-note">
-            {mode === 'demo' ? '데모 모드 · 예시 데이터' : `행사 동기화 ${data.lastSync || '기록 없음'}`}
-          </span>
-          {mode === 'demo' && (
-            <div className="view-switch" role="tablist" aria-label="관리자 보기 전환">
-              <button type="button" role="tab" aria-selected={!demoAdmin}
-                className={!demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(false)}>일반 교직원</button>
-              <button type="button" role="tab" aria-selected={demoAdmin}
-                className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
-            </div>
-          )}
-          {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
-            <label className="class-select">
-              내 학급
-              <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
-                {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-              </select>
-            </label>
-          )}
-          {isAdmin && (
-            <button type="button" className="btn btn-ghost" onClick={() => setSettingsOpen(true)}>
-              ⚙ 설정
-            </button>
-          )}
-          {mode === 'demo' && (
-            <button type="button" className="btn btn-ghost" onClick={actions.resetDemo}>예시 초기화</button>
-          )}
-          {mode === 'firebase' && (
-            <button type="button" className="btn btn-ghost" onClick={signOut}>
-              {member?.name || user.email} · 로그아웃
-            </button>
-          )}
-        </div>
       </header>
 
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
