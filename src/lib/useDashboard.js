@@ -19,7 +19,29 @@ function loadDemo() {
         ...structuredClone(DEFAULT_SETTINGS.publicData),
         ...(parsed.settings.publicData || {}),
       };
-      if (!parsed.publicData) parsed.publicData = makeSeed().publicData;
+      // 공공데이터 예시 보정: 옛 데모에 없는 필드(오존·이산화질소 등)를 기본값으로 채우고,
+      // 날짜가 오늘이 아니면 오늘 예시로 교체해 '예시 초기화' 없이 보이게 한다
+      const seedPublic = makeSeed().publicData;
+      if (!parsed.publicData || parsed.publicData.date !== seedPublic.date) {
+        parsed.publicData = seedPublic;
+      } else {
+        const saved = parsed.publicData;
+        const mergeAirItem = (key) => {
+          const v = saved.air?.[key];
+          return v && typeof v === 'object' ? { ...seedPublic.air[key], ...v } : (v ?? seedPublic.air[key]);
+        };
+        parsed.publicData = {
+          ...seedPublic, ...saved,
+          weather: { ...seedPublic.weather, ...(saved.weather || {}) },
+          air: {
+            ...seedPublic.air, ...(saved.air || {}),
+            pm10: mergeAirItem('pm10'), pm25: mergeAirItem('pm25'),
+            o3: mergeAirItem('o3'), no2: mergeAirItem('no2'),
+          },
+          meal: { ...seedPublic.meal, ...(saved.meal || {}) },
+        };
+        if (!parsed.publicData.meal.menu?.length) parsed.publicData.meal = seedPublic.meal;
+      }
       // 예약 시간 단위 → 시정표(교시) 보정
       delete parsed.settings.reservationUnitMinutes;
       if (!Array.isArray(parsed.settings.periods) || parsed.settings.periods.length === 0) {
