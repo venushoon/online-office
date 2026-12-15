@@ -280,16 +280,8 @@ function airItem(air, spec) {
   const grade = (raw && typeof raw === 'object' && raw.grade) || airGradeOf(value, spec.cuts);
   return { ...spec, value: value ?? null, grade };
 }
-function airBarPct(item) {
-  if (item.value == null || Number.isNaN(Number(item.value))) return 0;
-  const v = Number(item.value);
-  const [c1, c2, c3] = item.cuts;
-  // 등급 구간 안에서 위치를 잡아 막대 길이가 등급과 어긋나지 않게 한다
-  if (v <= c1) return Math.round(8 + (v / c1) * 17);          // 좋음 8~25%
-  if (v <= c2) return Math.round(38 + ((v - c1) / (c2 - c1)) * 20); // 보통 38~58%
-  if (v <= c3) return Math.round(68 + ((v - c2) / (c3 - c2)) * 17); // 나쁨 68~85%
-  return 96;                                                    // 매우나쁨
-}
+// 신호등 점 3개 중 켜질 자리: 좋음 0, 보통 1, 나쁨·매우나쁨 2
+const AIR_GRADE_DOT = { '좋음': 0, '보통': 1, '나쁨': 2, '매우나쁨': 2 };
 function mealCalories(calories) {
   if (!calories) return '';
   const n = parseFloat(String(calories).replace(/[^0-9.]/g, ''));
@@ -318,11 +310,11 @@ function PublicDataBar({ publicData, settings, today }) {
   }
   const region = cfg.regionName || air?.regionName || '';
   const cols = [
-    hasWeather && 'minmax(215px, 250px)',
-    hasAir && 'minmax(300px, 1fr)',
-    hasMeal && 'minmax(175px, 205px)',
+    hasWeather && 'minmax(195px, 215px)',
+    hasAir && 'minmax(260px, 300px)',
+    hasMeal && 'minmax(165px, 190px)',
   ].filter(Boolean).join(' ');
-  const basis = (hasWeather ? 250 : 0) + (hasAir ? 380 : 0) + (hasMeal ? 205 : 0);
+  const basis = (hasWeather ? 215 : 0) + (hasAir ? 300 : 0) + (hasMeal ? 190 : 0);
   const weatherDetail = weather ? [
     ['체감', weather.feelsLike != null ? `${weather.feelsLike}°` : '–'],
     ['습도', weather.humidity != null ? `${weather.humidity}%` : '–'],
@@ -377,11 +369,14 @@ function PublicDataBar({ publicData, settings, today }) {
               </div>
             ))}
           </div>
-          <div className="strip-sub strip-air-grid strip-air-bars" aria-hidden="true">
+          <div className="strip-sub strip-air-grid strip-air-dots" aria-hidden="true">
             {airItems.map((item) => (
-              <div key={item.key} className="strip-bar">
-                <i className={AIR_GRADE_CLASS[item.grade] || ''}
-                  style={{ width: `${airBarPct(item)}%` }} />
+              <div key={item.key} className="strip-dots">
+                {[0, 1, 2].map((i) => (
+                  <i key={i}
+                    className={AIR_GRADE_DOT[item.grade] === i
+                      ? `on ${AIR_GRADE_CLASS[item.grade] || ''}` : ''} />
+                ))}
               </div>
             ))}
           </div>
@@ -459,39 +454,39 @@ export default function App() {
               {mode === 'demo' ? ' · 데모' : ` · 동기화 ${data.lastSync || '기록 없음'}`}
             </span>
           </p>
-          <div className="topbar-controls">
-            {mode === 'demo' && (
-              <div className="view-switch" role="tablist" aria-label="관리자 보기 전환">
-                <button type="button" role="tab" aria-selected={!demoAdmin}
-                  className={!demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(false)}>일반</button>
-                <button type="button" role="tab" aria-selected={demoAdmin}
-                  className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
-              </div>
-            )}
-            {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
-              <label className="class-select">
-                내 학급
-                <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
-                  {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-                </select>
-              </label>
-            )}
-            {isAdmin && (
-              <button type="button" className="btn btn-ghost btn-pill" onClick={() => setSettingsOpen(true)}>
-                설정
-              </button>
-            )}
-            {mode === 'demo' && (
-              <button type="button" className="btn btn-ghost btn-pill" onClick={actions.resetDemo}>예시 초기화</button>
-            )}
-            {mode === 'firebase' && (
-              <button type="button" className="btn btn-ghost btn-pill" onClick={signOut}>
-                {member?.name || user.email} · 로그아웃
-              </button>
-            )}
-          </div>
         </div>
         <PublicDataBar publicData={data.publicData} settings={settings} today={today} />
+        <div className="topbar-controls">
+          {mode === 'demo' && (
+            <div className="view-switch" role="tablist" aria-label="관리자 보기 전환">
+              <button type="button" role="tab" aria-selected={!demoAdmin}
+                className={!demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(false)}>일반</button>
+              <button type="button" role="tab" aria-selected={demoAdmin}
+                className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
+            </div>
+          )}
+          {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
+            <label className="class-select">
+              내 학급
+              <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
+                {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </label>
+          )}
+          {isAdmin && (
+            <button type="button" className="btn btn-ghost btn-pill" onClick={() => setSettingsOpen(true)}>
+              설정
+            </button>
+          )}
+          {mode === 'demo' && (
+            <button type="button" className="btn btn-ghost btn-pill" onClick={actions.resetDemo}>예시 초기화</button>
+          )}
+          {mode === 'firebase' && (
+            <button type="button" className="btn btn-ghost btn-pill" onClick={signOut}>
+              {member?.name || user.email} · 로그아웃
+            </button>
+          )}
+        </div>
       </header>
 
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
