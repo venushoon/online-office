@@ -1,0 +1,88 @@
+rules_version = '2';
+
+// 온라인교무실 Firestore 규칙
+// - 허용 명단: members/{이메일} 문서에 role(admin|support|teacher), classId, name
+// - admin/support: 입력·수정·삭제 가능
+// - teacher: 제출 체크(tasks.submissions)와 특별실 예약 추가만 가능
+// - events, driveFiles, meta: 클라이언트 쓰기 금지 (Apps Script 동기화만 씀)
+//   Apps Script는 프로젝트 소유자 권한(OAuth 토큰)으로 REST 호출하므로 이 규칙을 거치지 않습니다.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function memberDoc() {
+      return get(/databases/$(database)/documents/members/$(request.auth.token.email));
+    }
+    function isMember() {
+      return signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.token.email));
+    }
+    function role() {
+      return memberDoc().data.role;
+    }
+    function isStaff() {
+      return isMember() && (role() == 'admin' || role() == 'support');
+    }
+    function isAdmin() {
+      return isMember() && role() == 'admin';
+    }
+
+    // 명단: 본인 문서와 전체 명단은 구성원만 읽기, 수정은 admin만
+    match /members/{email} {
+      allow read: if isMember() || (signedIn() && request.auth.token.email == email);
+      allow write: if isAdmin();
+    }
+
+    // 행사·자료·동기화 상태: 읽기만 (Apps Script가 씀)
+    match /events/{id} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+    match /driveFiles/{id} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+    match /meta/{id} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+
+    // 할일·제출: staff 전체, teacher는 submissions 필드만 수정
+    match /tasks/{id} {
+      allow read: if isMember();
+      allow create, delete: if isStaff();
+      allow update: if isStaff()
+        || (isMember()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submissions']));
+    }
+
+    // 전달사항·출장·회의록: staff만 쓰기
+    match /notices/{id} {
+      allow read: if isMember();
+      allow write: if isStaff();
+    }
+    match /trips/{id} {
+      allow read: if isMember();
+      allow write: if isStaff();
+    }
+    match /meetings/{id} {
+      allow read: if isMember();
+      allow write: if isStaff();
+    }
+
+    // 특별실 예약: 구성원 누구나 추가, 수정·삭제는 staff만
+    // 주의: 시간 중복은 규칙만으로 막을 수 없어 화면에서 검사합니다.
+    //       동시 예약이 겹치면 두 건이 모두 저장될 수 있으니, 겹침이 보이면 staff가 정리해 주세요.
+    match /reservations/{id} {
+      allow read: if isMember();
+      allow create: if isMember();
+      allow update, delete: if isStaff();
+    }
+
+    // 그 외 전부 금지
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
