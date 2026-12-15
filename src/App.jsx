@@ -310,11 +310,10 @@ function PublicDataBar({ publicData, settings, today }) {
   }
   const region = cfg.regionName || air?.regionName || '';
   const cols = [
-    hasWeather && 'minmax(195px, 215px)',
-    hasAir && 'minmax(260px, 300px)',
-    hasMeal && 'minmax(165px, 190px)',
+    hasWeather && 'minmax(200px, 1.05fr)',
+    hasAir && 'minmax(270px, 1.35fr)',
+    hasMeal && 'minmax(170px, 0.95fr)',
   ].filter(Boolean).join(' ');
-  const basis = (hasWeather ? 215 : 0) + (hasAir ? 300 : 0) + (hasMeal ? 190 : 0);
   const weatherDetail = weather ? [
     ['체감', weather.feelsLike != null ? `${weather.feelsLike}°` : '–'],
     ['습도', weather.humidity != null ? `${weather.humidity}%` : '–'],
@@ -326,7 +325,7 @@ function PublicDataBar({ publicData, settings, today }) {
   const mealLines = [menu.slice(0, mealHalf), menu.slice(mealHalf)].filter((l) => l.length > 0);
   return (
     <div className="public-strip" aria-label="오늘 날씨·대기질·급식"
-      style={{ '--strip-cols': cols, flexBasis: `${basis}px` }}>
+      style={{ '--strip-cols': cols }}>
       {hasWeather && (
         <section className="strip-sec"
           title={weather.pop != null ? `강수확률 ${weather.pop}%` : undefined}>
@@ -479,7 +478,7 @@ export default function App() {
             </button>
           )}
           {mode === 'demo' && (
-            <button type="button" className="btn btn-ghost btn-pill" onClick={actions.resetDemo}>예시 초기화</button>
+            <button type="button" className="btn btn-ghost btn-pill btn-quiet" onClick={actions.resetDemo}>예시 초기화</button>
           )}
           {mode === 'firebase' && (
             <button type="button" className="btn btn-ghost btn-pill" onClick={signOut}>
