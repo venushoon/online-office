@@ -258,6 +258,72 @@ function AttachmentPicker({ attachments, onChange }) {
 }
 
 
+/* ---------- 상단 공공데이터: 날씨 · 대기질 · 오늘 급식 ----------
+   실연동에서는 Apps Script가 publicData/today 문서에 써 주고 화면은 읽기만 한다.
+   API 키는 브라우저에 내려오지 않는다. */
+const AIR_GRADE_CLASS = { '좋음': 'good', '보통': 'normal', '나쁨': 'bad', '매우나쁨': 'very-bad' };
+function weatherIcon(condition = '') {
+  if (condition.includes('눈')) return '🌨';
+  if (condition.includes('비') || condition.includes('소나기')) return '🌧';
+  if (condition.includes('흐림')) return '☁';
+  if (condition.includes('구름')) return '⛅';
+  return '☀';
+}
+function PublicDataBar({ publicData, settings, today }) {
+  const [mealOpen, setMealOpen] = useState(false);
+  const cfg = settings.publicData || {};
+  const showWeather = cfg.showWeather !== false;
+  const showAir = cfg.showAir !== false;
+  const showMeal = cfg.showMeal !== false;
+  if (!showWeather && !showAir && !showMeal) return null;
+  const fresh = publicData && publicData.date === today;
+  const weather = fresh ? publicData.weather : null;
+  const air = fresh ? publicData.air : null;
+  const meal = fresh ? publicData.meal : null;
+  const hasAny = (showWeather && weather) || (showAir && air) || (showMeal && meal?.menu?.length);
+  if (!hasAny) {
+    return <div className="public-bar public-bar-empty">날씨·급식 불러오는 중</div>;
+  }
+  const menu = meal?.menu || [];
+  return (
+    <div className="public-bar" aria-label="오늘 날씨·대기질·급식">
+      {showWeather && weather && (
+        <span className="public-item" title={weather.pop != null ? `강수확률 ${weather.pop}%` : undefined}>
+          <span aria-hidden="true">{weatherIcon(weather.condition)}</span>
+          <strong>{weather.temp != null ? `${weather.temp}°` : ''}</strong>
+          <span>{weather.condition}</span>
+          {(weather.minTemp != null || weather.maxTemp != null) && (
+            <span className="public-sub">{weather.minTemp ?? '-'}°/{weather.maxTemp ?? '-'}°</span>
+          )}
+        </span>
+      )}
+      {showAir && air && (
+        <span className="public-item" title={`미세먼지 ${air.pm10 ?? '-'} · 초미세먼지 ${air.pm25 ?? '-'} ㎍/㎥`}>
+          <span className={`air-dot ${AIR_GRADE_CLASS[air.grade] || ''}`} aria-hidden="true" />
+          <span>대기질</span><strong>{air.grade || '-'}</strong>
+          {air.pm25 != null && <span className="public-sub">초미세 {air.pm25}</span>}
+        </span>
+      )}
+      {showMeal && menu.length > 0 && (
+        <span className="public-item public-meal-wrap">
+          <button type="button" className="public-meal-btn" aria-expanded={mealOpen}
+            onClick={() => setMealOpen(!mealOpen)}>
+            🍚 오늘 급식 {menu.slice(0, 2).join(' · ')}{menu.length > 2 ? ' …' : ''}
+            <span aria-hidden="true">{mealOpen ? ' ▴' : ' ▾'}</span>
+          </button>
+          {mealOpen && (
+            <span className="public-meal-pop" role="dialog" aria-label="오늘 급식 전체 메뉴">
+              <strong>오늘 급식{meal.calories ? ` · ${meal.calories}` : ''}</strong>
+              <span>{menu.join(' · ')}</span>
+            </span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
+
 export default function App() {
   const { mode, user, member, data, actions, authError, storageError, signIn, signOut } = useDashboard();
   const today = todayISO();
@@ -307,6 +373,7 @@ export default function App() {
           <h1>{schoolName}</h1>
           <p>{formatFullDate(today)}</p>
         </div>
+        <PublicDataBar publicData={data.publicData} settings={settings} today={today} />
         <div className="topbar-right">
           <span className="sync-note">
             {mode === 'demo' ? '데모 모드 · 예시 데이터' : `행사 동기화 ${data.lastSync || '기록 없음'}`}
@@ -955,12 +1022,27 @@ function SettingsModal({ data, actions, mode, onClose }) {
     rooms: [...(s.rooms?.length ? s.rooms : ROOMS)],
     periods: getPeriods(s).map((pd) => ({ ...pd })),
     admins: (s.admins || []).map((a) => ({ ...a })),
+    publicData: {
+      showWeather: true, showAir: true, showMeal: true,
+      regionName: '', gridX: '', gridY: '', educationOfficeCode: '', schoolCode: '',
+      ...(s.publicData || {}),
+    },
   }));
   const [folders, setFolders] = useState(() => [...(data.driveFolders || [])]
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     .map((f) => ({ id: f.id, name: f.name, url: f.url })));
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // 큰 목록별 접기: 처음 열면 첫 묶음만 펼침
+  const [openGroup, setOpenGroup] = useState('school');
+  const groupHead = (id, title) => (
+    <button type="button" className="settings-group-head" aria-expanded={openGroup === id}
+      onClick={() => setOpenGroup(openGroup === id ? '' : id)}>
+      <span>{title}</span>
+      <span aria-hidden="true">{openGroup === id ? '▴' : '▾'}</span>
+    </button>
+  );
+  const setPublic = (patch) => setDraft((d) => ({ ...d, publicData: { ...d.publicData, ...patch } }));
   const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
 
   const move = (list, index, dir) => {
@@ -1006,6 +1088,14 @@ function SettingsModal({ data, actions, mode, onClose }) {
         classes, rooms, periods,
         admins,
         adminEmails: admins.map((a) => a.email).filter(Boolean),
+        publicData: {
+          ...draft.publicData,
+          regionName: draft.publicData.regionName.trim(),
+          gridX: String(draft.publicData.gridX).trim(),
+          gridY: String(draft.publicData.gridY).trim(),
+          educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
+          schoolCode: draft.publicData.schoolCode.trim(),
+        },
       });
       // 폴더: 삭제된 것 지우고, 기존 수정, 새 폴더 추가 (manual 표시로 동기화가 덮지 않음)
       const keepIds = new Set(cleanFolders.map((f) => f.id).filter(Boolean));
@@ -1036,6 +1126,9 @@ function SettingsModal({ data, actions, mode, onClose }) {
   return (
     <Modal title="설정" onClose={onClose} wide>
       <form className="modal-form settings-form" onSubmit={save}>
+        <div className="settings-group">
+          {groupHead('school', '학교 · 학급')}
+          {openGroup === 'school' && (<>
         <fieldset>
           <legend>학교 이름 · 표시</legend>
           <label className="field-label">상단 제목
@@ -1068,7 +1161,12 @@ function SettingsModal({ data, actions, mode, onClose }) {
               onClick={() => set({ classes: [...draft.classes, { id: `c${Date.now()}`, label: '' }] })}>학급 추가</button>
           </>)}
         </fieldset>
+          </>)}
+        </div>
 
+        <div className="settings-group">
+          {groupHead('rooms', '특별실 · 시정표')}
+          {openGroup === 'rooms' && (<>
         <fieldset>
           <legend>특별실 설정</legend>
           {draft.rooms.map((room, i) => listRow(`room-${i}`,
@@ -1109,7 +1207,12 @@ function SettingsModal({ data, actions, mode, onClose }) {
               }],
             })}>교시 추가</button>
         </fieldset>
+          </>)}
+        </div>
 
+        <div className="settings-group">
+          {groupHead('folders', '공유드라이브 폴더')}
+          {openGroup === 'folders' && (<>
         <fieldset>
           <legend>공유드라이브 폴더</legend>
           {folders.map((f, i) => listRow(f.id || `new-${i}`,
@@ -1126,7 +1229,83 @@ function SettingsModal({ data, actions, mode, onClose }) {
             onClick={() => setFolders([...folders, { id: null, name: '', url: '' }])}>폴더 추가</button>
           <p className="hint">하단에는 앞의 4개 폴더가 보여요. 여기서 고친 폴더는 자동 동기화가 덮어쓰지 않아요.</p>
         </fieldset>
+          </>)}
+        </div>
 
+        <div className="settings-group">
+          {groupHead('public', '공공데이터')}
+          {openGroup === 'public' && (<>
+        <fieldset>
+          <legend>날씨 · 대기질 · 급식 표시</legend>
+          <label className="check-toggle">
+            <input type="checkbox" checked={draft.publicData.showWeather}
+              onChange={(e) => setPublic({ showWeather: e.target.checked })} />
+            날씨·온도 표시
+          </label>
+          <label className="check-toggle">
+            <input type="checkbox" checked={draft.publicData.showAir}
+              onChange={(e) => setPublic({ showAir: e.target.checked })} />
+            대기질(미세먼지) 표시
+          </label>
+          <label className="check-toggle">
+            <input type="checkbox" checked={draft.publicData.showMeal}
+              onChange={(e) => setPublic({ showMeal: e.target.checked })} />
+            오늘 급식 표시
+          </label>
+          <label className="field-label">지역명 (에어코리아 시도명)
+            <input value={draft.publicData.regionName} placeholder="예: 충청남도"
+              onChange={(e) => setPublic({ regionName: e.target.value })} />
+          </label>
+          <span className="settings-folder-inputs">
+            <label className="field-label">기상청 격자 X
+              <input value={draft.publicData.gridX} placeholder="예: 63" inputMode="numeric"
+                onChange={(e) => setPublic({ gridX: e.target.value })} />
+            </label>
+            <label className="field-label">기상청 격자 Y
+              <input value={draft.publicData.gridY} placeholder="예: 110" inputMode="numeric"
+                onChange={(e) => setPublic({ gridY: e.target.value })} />
+            </label>
+          </span>
+          <span className="settings-folder-inputs">
+            <label className="field-label">시도교육청 코드 (나이스)
+              <input value={draft.publicData.educationOfficeCode} placeholder="예: N10"
+                onChange={(e) => setPublic({ educationOfficeCode: e.target.value })} />
+            </label>
+            <label className="field-label">학교 코드 (나이스)
+              <input value={draft.publicData.schoolCode} placeholder="예: 8140000"
+                onChange={(e) => setPublic({ schoolCode: e.target.value })} />
+            </label>
+          </span>
+          <div className="settings-guide">
+            <strong>API 키는 이 화면에 입력하지 않아요</strong>
+            <p>
+              공공데이터 키는 Apps Script 프로젝트 설정의 <b>스크립트 속성</b>에만 보관해요.
+              브라우저로 내려보내지 않기 위해서예요. 키를 바꾸거나 새로 발급받으면:
+            </p>
+            <ol>
+              <li>학교 Google 계정으로 Apps Script 프로젝트(아침 불러오기 스크립트)를 여세요.</li>
+              <li>왼쪽 톱니바퀴 <b>프로젝트 설정 → 스크립트 속성</b>으로 가세요.</li>
+              <li><code>DATA_GO_KR_SERVICE_KEY</code>(기상청·에어코리아 공용),
+                <code>NEIS_API_KEY</code>(급식) 값을 새 키로 교체하고 저장하세요.
+                기상청·에어코리아 키를 따로 쓰면 <code>KMA_SERVICE_KEY</code>,
+                <code>AIRKOREA_SERVICE_KEY</code>에 각각 넣으면 돼요.</li>
+              <li>다음 동기화(아침 7시 또는 1시간 간격)부터 새 키로 불러와요.
+                바로 확인하려면 스크립트에서 <code>syncPublicDataToFirestore</code>를 한 번 실행하세요.</li>
+            </ol>
+            <p>
+              키 발급: 기상청·에어코리아는 공공데이터포털(data.go.kr)에서
+              ‘기상청 단기예보 조회서비스’와 ‘한국환경공단 에어코리아 대기오염정보’를 신청하고,
+              급식은 나이스 교육정보 개방 포털(open.neis.go.kr)에서 인증키를 발급받아요.
+              학교 코드와 시도교육청 코드는 나이스 포털의 학교 기본정보에서 확인할 수 있어요.
+            </p>
+          </div>
+        </fieldset>
+          </>)}
+        </div>
+
+        <div className="settings-group">
+          {groupHead('admin', '관리자 · 동기화')}
+          {openGroup === 'admin' && (<>
         <fieldset>
           <legend>관리자 명단</legend>
           <p className="hint settings-note">
@@ -1157,6 +1336,8 @@ function SettingsModal({ data, actions, mode, onClose }) {
               : `마지막 동기화: ${data.lastSync || '기록 없음'} (웍스 행사명 · 공유드라이브 폴더)`}
           </p>
         </fieldset>
+          </>)}
+        </div>
 
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">

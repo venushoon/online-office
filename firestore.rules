@@ -4,7 +4,8 @@ rules_version = '2';
 // - 허용 명단: members/{이메일} 문서에 role(admin|member), classId, name
 // - 구성원 전원: 할일·안내·공문·공지·출장·회의록·예약 입력·수정·삭제 가능 (소통 목적)
 // - 관리자(admin role 또는 settings/app의 adminEmails): 설정(settings)과 관리자 명단만 추가로 접근
-// - events, meta: 클라이언트 쓰기 금지 (Apps Script 동기화만 씀)
+// - events, meta, publicData: 클라이언트 쓰기 금지 (Apps Script 동기화만 씀)
+//   공공데이터 API 키는 Apps Script 스크립트 속성에만 있고 Firestore·화면에 저장하지 않음
 // - driveFolders: Apps Script가 상위 폴더를 동기화하고, 관리자가 설정에서 이름·링크를 고칠 수 있음(manual 표시 시 동기화가 덮지 않음)
 //   Apps Script는 프로젝트 소유자 권한(OAuth 토큰)으로 REST 호출하므로 이 규칙을 거치지 않습니다.
 service cloud.firestore {
@@ -90,6 +91,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     match /meta/{id} {
+      allow read: if isMember();
+      allow write: if false;
+    }
+    // 공공데이터(날씨·대기질·급식): Apps Script가 publicData/today에 씀, 화면은 읽기만
+    match /publicData/{id} {
       allow read: if isMember();
       allow write: if false;
     }

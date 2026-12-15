@@ -5,11 +5,18 @@
  * - 웍스 일정 → Firestore events 컬렉션
  * - 공유드라이브 상위 폴더 목록(4개) → Firestore driveFolders 컬렉션
  *   (대시보드에서 관리자가 이름·링크를 고친 폴더는 manual 표시가 붙어 동기화가 덮지 않습니다)
+ * - 날씨·대기질·오늘 급식(공공데이터) → Firestore publicData/today
  * - 마지막 동기화 시각 → Firestore meta/sync
  *
  * 준비 (자세한 순서는 apps-script/README.md):
  * 1. 스크립트 속성(Script Properties)에 FIREBASE_PROJECT_ID 등록
  *    (선택) DRIVE_FOLDER_ID: 상위 폴더 목록을 읽을 공유드라이브 폴더 ID
+ *    (선택) 공공데이터 키: DATA_GO_KR_SERVICE_KEY(기상청·에어코리아 공용),
+ *           NEIS_API_KEY(급식). 따로 쓰면 KMA_SERVICE_KEY / AIRKOREA_SERVICE_KEY.
+ *           키는 스크립트 속성에만 두고 코드·대시보드 설정에 넣지 않습니다.
+ *           지역·격자·학교 코드는 대시보드 설정(settings/app의 publicData)을 읽고,
+ *           없으면 WEATHER_NX / WEATHER_NY / AIR_SIDO_NAME /
+ *           NEIS_OFFICE_CODE / NEIS_SCHOOL_CODE 속성을 씁니다.
  * 2. appsscript.json에 oauthScopes 추가 (datastore, drive.readonly)
  * 3. 아래 fetchWorksEvents_()를 기존 웍스 불러오기 코드와 연결
  * 4. installSyncTriggers()를 한 번 실행해 시간 트리거 설치
@@ -46,6 +53,12 @@ function syncAllToDashboard(e) {
   var events = fetchWorksEvents_();
   syncEventsToFirestore(events);
   syncDriveFoldersToFirestore();
+  try {
+    syncPublicDataToFirestore();
+  } catch (err) {
+    // 공공데이터 실패가 행사 동기화를 막지 않게 기록만 남김
+    Logger.log('공공데이터 동기화 실패: ' + err.message);
+  }
   writeSyncMeta_();
 }
 
@@ -199,13 +212,62 @@ function firestoreListIds_(collection) {
   });
 }
 
-/** 문자열 값만 있는 객체를 Firestore REST 형식으로 변환 */
+function toFirestoreValue_(value) {
+  if (value == null) return { nullValue: null };
+  if (typeof value === 'boolean') return { booleanValue: value };
+  if (typeof value === 'number') {
+    return Number.isInteger(value)
+      ? { integerValue: String(value) }
+      : { doubleValue: value };
+  }
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(toFirestoreValue_) } };
+  }
+  if (typeof value === 'object') {
+    return { mapValue: { fields: toFirestoreFields_(value) } };
+  }
+  return { stringValue: String(value) };
+}
+
+/** 객체를 Firestore REST 형식으로 변환 (문자열·숫자·배열·하위 객체 지원) */
 function toFirestoreFields_(obj) {
   var fields = {};
   Object.keys(obj).forEach(function (key) {
-    fields[key] = { stringValue: String(obj[key] == null ? '' : obj[key]) };
+    fields[key] = toFirestoreValue_(obj[key]);
   });
   return fields;
+}
+
+function fromFirestoreValue_(value) {
+  if (!value) return null;
+  if ('stringValue' in value) return value.stringValue;
+  if ('integerValue' in value) return Number(value.integerValue);
+  if ('doubleValue' in value) return value.doubleValue;
+  if ('booleanValue' in value) return value.booleanValue;
+  if ('arrayValue' in value) {
+    return (value.arrayValue.values || []).map(fromFirestoreValue_);
+  }
+  if ('mapValue' in value) {
+    var out = {};
+    var fields = value.mapValue.fields || {};
+    Object.keys(fields).forEach(function (key) { out[key] = fromFirestoreValue_(fields[key]); });
+    return out;
+  }
+  return null;
+}
+
+/** 문서 하나를 일반 객체로 읽기 (없으면 null) */
+function firestoreGetDoc_(path) {
+  try {
+    var data = firestoreFetch_('get', path, null);
+    var out = {};
+    Object.keys(data.fields || {}).forEach(function (key) {
+      out[key] = fromFirestoreValue_(data.fields[key]);
+    });
+    return out;
+  } catch (err) {
+    return null;
+  }
 }
 
 /** 날짜+제목으로 일정 문서 ID를 고정 (중복 생성 방지) */
@@ -215,4 +277,174 @@ function eventDocId_(ev) {
   return ev.date + '-' + digest.map(function (b) {
     return ('0' + (b & 0xff).toString(16)).slice(-2);
   }).join('').slice(0, 16);
+}
+
+// ------------------------------------------------------------------
+// 4) 공공데이터: 날씨(기상청) · 대기질(에어코리아) · 급식(나이스)
+//    키는 스크립트 속성에만 둡니다. 대시보드 설정에는 키 입력칸이 없습니다.
+//    결과는 publicData/today 문서에 쓰고 대시보드는 읽기만 합니다.
+// ------------------------------------------------------------------
+
+function syncPublicDataToFirestore() {
+  var props = PropertiesService.getScriptProperties();
+  var settings = firestoreGetDoc_('settings/app') || {};
+  var cfg = settings.publicData || {};
+  var today = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd');
+  var result = {
+    date: today,
+    updatedAt: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'),
+  };
+  var dataGoKrKey = props.getProperty('DATA_GO_KR_SERVICE_KEY') || '';
+
+  // 날씨: 기상청 단기예보/초단기실황 (격자는 설정 우선, 없으면 스크립트 속성)
+  var nx = cfg.gridX || props.getProperty('WEATHER_NX');
+  var ny = cfg.gridY || props.getProperty('WEATHER_NY');
+  var kmaKey = props.getProperty('KMA_SERVICE_KEY') || dataGoKrKey;
+  if (cfg.showWeather !== false && kmaKey && nx && ny) {
+    try { result.weather = fetchKmaWeather_(kmaKey, nx, ny); }
+    catch (err) { Logger.log('날씨 불러오기 실패: ' + err.message); }
+  }
+
+  // 대기질: 에어코리아 시도별 실시간 (지역명은 설정 우선)
+  var sido = cfg.regionName || props.getProperty('AIR_SIDO_NAME');
+  var airKey = props.getProperty('AIRKOREA_SERVICE_KEY') || dataGoKrKey;
+  if (cfg.showAir !== false && airKey && sido) {
+    try { result.air = fetchAirKorea_(airKey, sido); }
+    catch (err) { Logger.log('대기질 불러오기 실패: ' + err.message); }
+  }
+
+  // 급식: 나이스 급식식단정보 (학교 코드는 설정 우선)
+  var officeCode = cfg.educationOfficeCode || props.getProperty('NEIS_OFFICE_CODE');
+  var schoolCode = cfg.schoolCode || props.getProperty('NEIS_SCHOOL_CODE');
+  var neisKey = props.getProperty('NEIS_API_KEY');
+  if (cfg.showMeal !== false && neisKey && officeCode && schoolCode) {
+    try { result.meal = fetchNeisMeal_(neisKey, officeCode, schoolCode, today); }
+    catch (err) { Logger.log('급식 불러오기 실패: ' + err.message); }
+  }
+
+  firestorePatch_('publicData/today', result);
+}
+
+function fetchJson_(url) {
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  var code = res.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error('HTTP ' + code + ': ' + res.getContentText().slice(0, 200));
+  }
+  return JSON.parse(res.getContentText());
+}
+
+function kmaItems_(json) {
+  var body = json && json.response && json.response.body;
+  var item = body && body.items && body.items.item;
+  if (!item) return [];
+  return Array.isArray(item) ? item : [item];
+}
+
+function fetchKmaWeather_(serviceKey, nx, ny) {
+  var base = 'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/';
+  var key = encodeURIComponent(serviceKey);
+  var now = new Date();
+
+  // 초단기실황: 매시 정시 자료가 40분쯤 뒤에 나옵니다
+  var ncstTime = new Date(now.getTime() - 45 * 60 * 1000);
+  var ncst = fetchJson_(base + 'getUltraSrtNcst?serviceKey=' + key +
+    '&numOfRows=100&pageNo=1&dataType=JSON' +
+    '&base_date=' + Utilities.formatDate(ncstTime, 'Asia/Seoul', 'yyyyMMdd') +
+    '&base_time=' + Utilities.formatDate(ncstTime, 'Asia/Seoul', 'HH') + '00' +
+    '&nx=' + nx + '&ny=' + ny);
+  var obs = {};
+  kmaItems_(ncst).forEach(function (it) { obs[it.category] = it.obsrValue; });
+
+  // 단기예보: 하늘상태·강수확률·최저/최고 기온 (발표 시각 02·05·08·11·14·17·20·23시)
+  var fcstBase = new Date(now.getTime() - 15 * 60 * 1000);
+  var hour = Number(Utilities.formatDate(fcstBase, 'Asia/Seoul', 'H'));
+  var baseHours = [23, 20, 17, 14, 11, 8, 5, 2];
+  var baseHour = baseHours.filter(function (h) { return h <= hour; })[0];
+  if (baseHour == null) {
+    fcstBase = new Date(fcstBase.getTime() - 24 * 60 * 60 * 1000);
+    baseHour = 23;
+  }
+  var fcst = fetchJson_(base + 'getVilageFcst?serviceKey=' + key +
+    '&numOfRows=1000&pageNo=1&dataType=JSON' +
+    '&base_date=' + Utilities.formatDate(fcstBase, 'Asia/Seoul', 'yyyyMMdd') +
+    '&base_time=' + ('0' + baseHour).slice(-2) + '00' +
+    '&nx=' + nx + '&ny=' + ny);
+  var today = Utilities.formatDate(now, 'Asia/Seoul', 'yyyyMMdd');
+  var nowHHmm = Utilities.formatDate(now, 'Asia/Seoul', 'HHmm');
+  var sky = null, pop = null, tmn = null, tmx = null, tmp = null;
+  kmaItems_(fcst).forEach(function (it) {
+    if (it.fcstDate !== today) return;
+    if (it.category === 'TMN') tmn = Number(it.fcstValue);
+    if (it.category === 'TMX') tmx = Number(it.fcstValue);
+    if (it.fcstTime >= nowHHmm) {
+      if (it.category === 'SKY' && sky == null) sky = it.fcstValue;
+      if (it.category === 'POP' && pop == null) pop = Number(it.fcstValue);
+      if (it.category === 'TMP' && tmp == null) tmp = Number(it.fcstValue);
+    }
+  });
+
+  var pty = String(obs.PTY == null ? '0' : obs.PTY);
+  var condition = pty === '1' || pty === '5' ? '비'
+    : pty === '2' || pty === '6' ? '비/눈'
+    : pty === '3' || pty === '7' ? '눈'
+    : pty === '4' ? '소나기'
+    : String(sky) === '4' ? '흐림'
+    : String(sky) === '3' ? '구름많음'
+    : '맑음';
+  return {
+    condition: condition,
+    temp: obs.T1H != null ? Math.round(Number(obs.T1H)) : tmp,
+    minTemp: tmn,
+    maxTemp: tmx,
+    pop: pop,
+  };
+}
+
+function fetchAirKorea_(serviceKey, sidoName) {
+  var json = fetchJson_(
+    'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty' +
+    '?serviceKey=' + encodeURIComponent(serviceKey) +
+    '&returnType=json&numOfRows=200&pageNo=1&ver=1.3' +
+    '&sidoName=' + encodeURIComponent(sidoName));
+  var items = (json.response && json.response.body && json.response.body.items) || [];
+  var pm10 = [], pm25 = [];
+  items.forEach(function (it) {
+    if (it.pm10Value && it.pm10Value !== '-') pm10.push(Number(it.pm10Value));
+    if (it.pm25Value && it.pm25Value !== '-') pm25.push(Number(it.pm25Value));
+  });
+  var avg = function (arr) {
+    return arr.length ? Math.round(arr.reduce(function (a, b) { return a + b; }, 0) / arr.length) : null;
+  };
+  var pm10Avg = avg(pm10), pm25Avg = avg(pm25);
+  var gradeOf = function (value, cuts) {
+    if (value == null) return 0;
+    return value <= cuts[0] ? 1 : value <= cuts[1] ? 2 : value <= cuts[2] ? 3 : 4;
+  };
+  var level = Math.max(gradeOf(pm10Avg, [30, 80, 150]), gradeOf(pm25Avg, [15, 35, 75]));
+  return {
+    grade: ['', '좋음', '보통', '나쁨', '매우나쁨'][level] || '',
+    pm10: pm10Avg,
+    pm25: pm25Avg,
+    regionName: sidoName,
+  };
+}
+
+function fetchNeisMeal_(apiKey, officeCode, schoolCode, today) {
+  var json = fetchJson_('https://open.neis.go.kr/hub/mealServiceDietInfo' +
+    '?KEY=' + encodeURIComponent(apiKey) + '&Type=json&pIndex=1&pSize=10' +
+    '&ATPT_OFCDC_SC_CODE=' + encodeURIComponent(officeCode) +
+    '&SD_SCHUL_CODE=' + encodeURIComponent(schoolCode) +
+    '&MLSV_YMD=' + today.replace(/-/g, ''));
+  var rows = json.mealServiceDietInfo && json.mealServiceDietInfo[1] &&
+    json.mealServiceDietInfo[1].row;
+  if (!rows || !rows.length) return { menu: [], calories: '' };
+  var lunch = rows.filter(function (r) { return r.MMEAL_SC_NM === '중식'; })[0] || rows[0];
+  var menu = String(lunch.DDISH_NM || '')
+    .split(/<br\s*\/?>/i)
+    .map(function (dish) {
+      return dish.replace(/\s*\([\d.\s]+\)\s*$/, '').trim(); // 알레르기 번호 제거
+    })
+    .filter(Boolean);
+  return { menu: menu, calories: lunch.CAL_INFO || '' };
 }

@@ -31,6 +31,17 @@ export const DEFAULT_SETTINGS = {
   rooms: ROOMS,
   periods: DEFAULT_PERIODS,
   admins: [{ name: '관리자(예시)', email: 'admin@example.kr' }],
+  // 공공데이터 표시 설정. API 키는 여기 저장하지 않고 Apps Script 스크립트 속성에만 둔다.
+  publicData: {
+    showWeather: true,
+    showAir: true,
+    showMeal: true,
+    regionName: '충청남도', // 에어코리아 시도명(예시)
+    gridX: '', // 기상청 격자 X (비우면 Apps Script 스크립트 속성 WEATHER_NX 사용)
+    gridY: '', // 기상청 격자 Y (비우면 WEATHER_NY)
+    educationOfficeCode: '', // 나이스 시도교육청 코드 (예: N10)
+    schoolCode: '', // 나이스 학교 코드
+  },
 };
 
 // 오늘 날짜 기준으로 만든 가상 예시 데이터 (실제 학교·실명 아님)
@@ -143,8 +154,21 @@ export function makeSeed() {
     { id: uid(), name: '양식모음', url: 'https://drive.google.com/', order: '4' },
   ];
 
+  // 상단 공공데이터 예시 (실연동에서는 Apps Script가 publicData/today 문서에 써 줌)
+  const publicData = {
+    date: today,
+    weather: { condition: '맑음', temp: 3, minTemp: -2, maxTemp: 7, pop: 10 },
+    air: { grade: '보통', pm10: 42, pm25: 21, regionName: '충청남도' },
+    meal: {
+      menu: ['현미밥', '된장국', '닭갈비', '시금치나물', '깍두기', '우유'],
+      calories: '612.4 Kcal',
+    },
+    updatedAt: `${today} 07:00`,
+  };
+
   return {
     settings: structuredClone(DEFAULT_SETTINGS),
+    publicData,
     events, notices, tasks, documents, trips, reservations, meetings, driveFolders,
     lastSync: `${today} 07:00`,
   };

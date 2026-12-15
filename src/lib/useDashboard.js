@@ -15,6 +15,11 @@ function loadDemo() {
       if (!Array.isArray(parsed.documents)) parsed.documents = [];
       if (!Array.isArray(parsed.driveFolders)) parsed.driveFolders = makeSeed().driveFolders;
       parsed.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(parsed.settings || {}) };
+      parsed.settings.publicData = {
+        ...structuredClone(DEFAULT_SETTINGS.publicData),
+        ...(parsed.settings.publicData || {}),
+      };
+      if (!parsed.publicData) parsed.publicData = makeSeed().publicData;
       // 예약 시간 단위 → 시정표(교시) 보정
       delete parsed.settings.reservationUnitMinutes;
       if (!Array.isArray(parsed.settings.periods) || parsed.settings.periods.length === 0) {
@@ -99,7 +104,7 @@ export function useDashboard() {
           }
         }, (e) => setAuthError(`명단 확인 실패: ${e.message}`)));
 
-        const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS) };
+        const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS), publicData: null };
         COLLECTIONS.forEach((name) => {
           next[name] = [];
           unsubs.push(onSnapshot(collection(db, name), (snap) => {
@@ -110,9 +115,19 @@ export function useDashboard() {
         });
         unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
           if (cancelled) return;
-          next.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(snap.exists() ? snap.data() : {}) };
+          const saved = snap.exists() ? snap.data() : {};
+          next.settings = {
+            ...structuredClone(DEFAULT_SETTINGS), ...saved,
+            publicData: { ...structuredClone(DEFAULT_SETTINGS.publicData), ...(saved.publicData || {}) },
+          };
           setData({ ...next });
         }, () => { /* 설정 문서가 아직 없을 수 있음 */ }));
+        // 공공데이터(날씨·대기질·급식): Apps Script가 publicData/today에 써 줌
+        unsubs.push(onSnapshot(doc(db, 'publicData', 'today'), (snap) => {
+          if (cancelled) return;
+          next.publicData = snap.exists() ? snap.data() : null;
+          setData({ ...next });
+        }, () => { /* 공공데이터 문서가 아직 없을 수 있음 */ }));
         unsubs.push(onSnapshot(doc(db, 'meta', 'sync'), (snap) => {
           if (cancelled) return;
           next.lastSync = snap.exists() ? (snap.data().lastSyncAt || '') : '';
