@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDashboard } from './lib/useDashboard.js';
 import { CLASSES, ROOMS } from './lib/seed.js';
 import {
@@ -45,6 +45,7 @@ export default function App() {
   const effectiveView = mode === 'firebase' && realRole === 'teacher' ? 'teacher' : view;
   const canEdit = effectiveView === 'support' && (mode === 'demo' || realRole === 'support' || realRole === 'admin');
   const [myClass, setMyClass] = useState(mode === 'firebase' ? '' : 'g4');
+  const [noticeFormOpen, setNoticeFormOpen] = useState(false);
   const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
 
   if (mode === 'firebase' && !user) {
@@ -121,10 +122,17 @@ export default function App() {
 
       <main className="board">
         <div className="board-top">
-          <NoticesPanel data={data} actions={actions} canEdit={canEdit} today={today} />
+          <NoticesPanel
+            data={data} actions={actions} canEdit={canEdit} today={today}
+            formOpen={noticeFormOpen} setFormOpen={setNoticeFormOpen}
+          />
           <EventsPanel
             data={data} actions={actions} canEdit={canEdit}
             view={effectiveView} myClass={effectiveClass} today={today} mode={mode}
+            onAddNotice={() => {
+              setNoticeFormOpen(true);
+              document.querySelector('.panel-tasks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
           />
         </div>
         <div className="board-trio">
@@ -144,9 +152,42 @@ export default function App() {
 }
 
 /* ---------- 첨부 (사진·파일·링크) ---------- */
-function AttachmentList({ attachments }) {
+function AttachmentList({ attachments, compact = false }) {
   const [lightbox, setLightbox] = useState(null);
   if (!attachments?.length) return null;
+  if (compact) {
+    // 주중행사 열 안에서는 첨부를 파일명 한 줄 링크로만 표시
+    return (
+      <div className="attachments compact">
+        {attachments.map((a) => (
+          <div key={a.id} className="attach-row">
+            {a.kind === 'photo' ? (
+              <button type="button" className="attach-file-link" title={`${a.name} 크게 보기`} onClick={() => setLightbox(a)}>
+                🖼 {a.name}
+              </button>
+            ) : a.kind === 'link' ? (
+              <a href={a.url} target="_blank" rel="noreferrer" title={a.name}>🔗 {a.name}</a>
+            ) : (
+              <a href={a.dataUrl} download={a.name} title={a.name}>📎 {a.name}</a>
+            )}
+            {a.kind === 'file' && <span className="attach-size">{formatBytes(a.size)}</span>}
+          </div>
+        ))}
+        {lightbox && (
+          <div className="lightbox" role="dialog" aria-label="사진 크게 보기" onClick={() => setLightbox(null)}>
+            <figure onClick={(e) => e.stopPropagation()}>
+              <img src={lightbox.dataUrl} alt={lightbox.name} />
+              <figcaption>
+                <span>{lightbox.name}</span>
+                <a href={lightbox.dataUrl} download={lightbox.name}>내려받기</a>
+                <button type="button" className="btn btn-mini" onClick={() => setLightbox(null)}>닫기</button>
+              </figcaption>
+            </figure>
+          </div>
+        )}
+      </div>
+    );
+  }
   const photos = attachments.filter((a) => a.kind === 'photo');
   const rest = attachments.filter((a) => a.kind !== 'photo');
   return (
@@ -299,8 +340,7 @@ function AttachmentPicker({ attachments, onChange }) {
 }
 
 /* ---------- 왼쪽: 이달의 공지 (한 달 공지사항) ---------- */
-function NoticesPanel({ data, actions, canEdit, today }) {
-  const [formOpen, setFormOpen] = useState(false);
+function NoticesPanel({ data, actions, canEdit, today, formOpen, setFormOpen }) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [pinned, setPinned] = useState(false);
@@ -416,7 +456,7 @@ function SubmissionChips({ task, actions, canEdit, view, myClass }) {
   const targets = task.targetClasses?.length ? task.targetClasses : CLASSES.map((c) => c.id);
   const canToggle = (classId) => canEdit || (view === 'teacher' && classId === myClass);
   return (
-    <div className="chips">
+    <div className="chips compact">
       {targets.map((classId) => {
         const label = CLASSES.find((c) => c.id === classId)?.label || classId;
         const submitted = Boolean(task.submissions?.[classId]);
@@ -437,12 +477,35 @@ function SubmissionChips({ task, actions, canEdit, view, myClass }) {
 }
 
 /* ---------- 학교 행사 (주중 기본 · 월중 전환, 같은 큰 화면)
-   날짜별로 불러온 행사 + 직접 입력한 할일·공문 안내를 함께 표시 ---------- */
+   주중행사는 요일 | 행사명 | 할일 | 공문 안내 열 구조로,
+   날짜 행마다 불러온 행사와 직접 입력한 할일·공문이 옆 셀에 나란히 들어간다 ---------- */
 const DOC_TARGETS = ['전 교직원', '담임교사', '업무지원팀', '학년부장'];
 
-function EventsPanel({ data, actions, canEdit, view, myClass, today, mode }) {
+function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAddNotice }) {
   const [eventMode, setEventMode] = useState('week');
   const [formKind, setFormKind] = useState(null); // 'tasks' | 'documents' | null
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!addMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (!addMenuRef.current?.contains(e.target)) setAddMenuOpen(false);
+    };
+    const onKeyDown = (e) => { if (e.key === 'Escape') setAddMenuOpen(false); };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [addMenuOpen]);
+
+  const pickAddKind = (kind) => {
+    setAddMenuOpen(false);
+    if (kind === 'notices') { setFormKind(null); onAddNotice?.(); return; }
+    setFormKind(formKind === kind ? null : kind);
+  };
   const [editing, setEditing] = useState(null); // {kind, id, title, dueDate, body, target, useSubmissionCheck, attachments}
   const [formError, setFormError] = useState('');
   const [taskForm, setTaskForm] = useState({ title: '', dueDate: today, useSubmissionCheck: true, attachments: [] });
@@ -561,66 +624,70 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode }) {
     </form>
   );
 
-  const renderItem = (item) => {
-    if (item.kind === 'event') {
-      return (
-        <div key={`event-${item.id}`} className="week-event">
-          <strong>{item.title}</strong>
-          {(item.time || item.place) && <span>{[item.time, item.place].filter(Boolean).join(' · ')}</span>}
-        </div>
-      );
-    }
-    if (item.kind === 'task') {
-      const useCheck = item.useSubmissionCheck !== false;
-      const targets = item.targetClasses?.length ? item.targetClasses : CLASSES.map((c) => c.id);
-      const done = targets.filter((id) => item.submissions?.[id]).length;
-      const dl = deadlineInfo(item.dueDate, today);
-      return (
-        <div key={`task-${item.id}`} className={`day-item day-task${dl.state === 'past' && done < targets.length ? ' past' : ''}`}>
-          <div className="day-item-head">
-            <span className="kind-tag tag-task">할일</span>
-            <strong>{item.title}</strong>
-            {useCheck && <span className="day-item-meta">{done}/{targets.length} 제출</span>}
-            {canEdit && (
-              <span className="head-actions">
-                <button type="button" className="btn btn-mini"
-                  onClick={() => setEditing({ kind: 'tasks', id: item.id, title: item.title, dueDate: item.dueDate, useSubmissionCheck: useCheck, attachments: item.attachments || [] })}
-                >수정</button>
-                <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('tasks', item.id)}>삭제</button>
-              </span>
-            )}
-          </div>
-          <AttachmentList attachments={item.attachments} />
-          {editing?.kind === 'tasks' && editing.id === item.id && editForm}
-          {useCheck && (
-            <SubmissionChips task={item} actions={actions} canEdit={canEdit} view={view} myClass={myClass} />
-          )}
-        </div>
-      );
-    }
+  const itemActions = (kind, item, editState) => canEdit && (
+    <span className="item-actions">
+      <button type="button" className="item-action" onClick={() => setEditing(editState)}>수정</button>
+      <button type="button" className="item-action" onClick={() => actions.deleteItem(kind, item.id)}>삭제</button>
+    </span>
+  );
+
+  const renderEvent = (item) => (
+    <div key={`event-${item.id}`} className="cell-item cell-event">
+      <strong title={item.title}>{item.title}</strong>
+      {(item.time || item.place) && (
+        <span className="cell-meta">{[item.time, item.place].filter(Boolean).join(' · ')}</span>
+      )}
+    </div>
+  );
+
+  const renderTask = (item) => {
+    const useCheck = item.useSubmissionCheck !== false;
+    const targets = item.targetClasses?.length ? item.targetClasses : CLASSES.map((c) => c.id);
+    const done = targets.filter((id) => item.submissions?.[id]).length;
     const dl = deadlineInfo(item.dueDate, today);
     return (
-      <div key={`document-${item.id}`} className={`day-item day-document${dl.state === 'past' ? ' past' : ''}${dl.state === 'urgent' ? ' urgent' : ''}`}>
-        <div className="day-item-head">
-          <span className="kind-tag tag-document">공문</span>
-          <strong>{item.title}</strong>
-          <span className={`deadline-tag ${dl.state}`}>{dl.label}</span>
-          {item.target && <span className="day-item-meta">{item.target}</span>}
-          {canEdit && (
-            <span className="head-actions">
-              <button type="button" className="btn btn-mini"
-                onClick={() => setEditing({ kind: 'documents', id: item.id, title: item.title, dueDate: item.dueDate, target: item.target || DOC_TARGETS[0], body: item.body || '', attachments: item.attachments || [] })}
-              >수정</button>
-              <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('documents', item.id)}>삭제</button>
-            </span>
-          )}
+      <div key={`task-${item.id}`} className={`cell-item cell-task${dl.state === 'past' && done < targets.length ? ' past' : ''}`}>
+        <div className="cell-item-head">
+          <strong title={item.title}>{item.title}</strong>
+          {useCheck && <span className="cell-meta">{done}/{targets.length} 제출</span>}
+          {itemActions('tasks', item, {
+            kind: 'tasks', id: item.id, title: item.title, dueDate: item.dueDate,
+            useSubmissionCheck: useCheck, attachments: item.attachments || [],
+          })}
         </div>
-        {item.body && <p className="day-item-body">{item.body}</p>}
-        <AttachmentList attachments={item.attachments} />
+        <AttachmentList attachments={item.attachments} compact />
+        {editing?.kind === 'tasks' && editing.id === item.id && editForm}
+        {useCheck && (
+          <SubmissionChips task={item} actions={actions} canEdit={canEdit} view={view} myClass={myClass} />
+        )}
+      </div>
+    );
+  };
+
+  const renderDocument = (item) => {
+    const dl = deadlineInfo(item.dueDate, today);
+    return (
+      <div key={`document-${item.id}`} className={`cell-item cell-document${dl.state === 'past' ? ' past' : ''}${dl.state === 'urgent' ? ' urgent' : ''}`}>
+        <div className="cell-item-head">
+          <strong title={item.title}>{item.title}</strong>
+          <span className={`deadline-tag ${dl.state}`}>{dl.label}</span>
+          {itemActions('documents', item, {
+            kind: 'documents', id: item.id, title: item.title, dueDate: item.dueDate,
+            target: item.target || DOC_TARGETS[0], body: item.body || '', attachments: item.attachments || [],
+          })}
+        </div>
+        {(item.target || item.body) && (
+          <span className="cell-meta" title={item.body || ''}>
+            {[item.target, item.body].filter(Boolean).join(' · ')}
+          </span>
+        )}
+        <AttachmentList attachments={item.attachments} compact />
         {editing?.kind === 'documents' && editing.id === item.id && editForm}
       </div>
     );
   };
+
+  const renderOverdueItem = (item) => (item.kind === 'task' ? renderTask(item) : renderDocument(item));
 
   return (
     <Panel
@@ -630,10 +697,31 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode }) {
       action={(
         <span className="head-actions">
           {canEdit && (
-            <>
-              <AddToggle open={formKind === 'tasks'} onClick={() => setFormKind(formKind === 'tasks' ? null : 'tasks')} label="할일 추가" />
-              <AddToggle open={formKind === 'documents'} onClick={() => setFormKind(formKind === 'documents' ? null : 'documents')} label="공문 안내 추가" />
-            </>
+            <span className="add-menu-wrap" ref={addMenuRef}>
+              <button
+                type="button" className="btn btn-small"
+                aria-haspopup="menu" aria-expanded={addMenuOpen}
+                onClick={() => setAddMenuOpen(!addMenuOpen)}
+              >
+                추가 ▾
+              </button>
+              {addMenuOpen && (
+                <span className="add-menu" role="menu" aria-label="추가할 항목 선택">
+                  <button type="button" role="menuitem" onClick={() => pickAddKind('tasks')}>
+                    할일
+                    <span>날짜별 할일 · 제출 체크 선택</span>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => pickAddKind('documents')}>
+                    공문 안내
+                    <span>마감일 · 대상 · 첨부</span>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => pickAddKind('notices')}>
+                    기타
+                    <span>이달의 공지 입력</span>
+                  </button>
+                </span>
+              )}
+            </span>
           )}
           <div className="view-switch small" role="tablist" aria-label="행사 보기">
             <button type="button" role="tab" aria-selected={eventMode === 'week'} className={eventMode === 'week' ? 'active' : ''} onClick={() => setEventMode('week')}>주중행사</button>
@@ -690,20 +778,42 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode }) {
       <div className="events-body">
         {eventMode === 'week' ? (
           <div className="week-list">
+            <div className="week-grid week-head" aria-hidden="true">
+              <span>요일</span>
+              <span>행사명</span>
+              <span>할일</span>
+              <span>공문 안내</span>
+            </div>
             {weekRows.map((date) => {
               const dow = DAY_NAMES[week.indexOf(date)];
               const dayItems = byDate[date] || [];
+              const dayEvents = dayItems.filter((i) => i.kind === 'event');
+              const dayTasks = dayItems.filter((i) => i.kind === 'task');
+              const dayDocuments = dayItems.filter((i) => i.kind === 'document');
               return (
-                <div key={date} className={`week-row${date === today ? ' today' : ''}`}>
-                  <div className="date-chip">
-                    <span>{dow}</span>
-                    <strong>{Number(date.slice(8, 10))}</strong>
+                <div key={date} className={`week-grid week-row${date === today ? ' today' : ''}`}>
+                  <div className="week-date">
+                    <div className="date-chip">
+                      <span>{dow}</span>
+                      <strong>{Number(date.slice(8, 10))}</strong>
+                    </div>
+                    {date === today && <span className="today-tag">오늘</span>}
                   </div>
-                  <div className="week-events">
-                    {dayItems.length === 0 && <p className="week-none">행사 없음</p>}
-                    {dayItems.map(renderItem)}
+                  <div className={`week-cell cell-events${dayEvents.length === 0 ? ' is-empty' : ''}`} data-label="행사명">
+                    {dayEvents.length === 0
+                      ? <span className="cell-empty">행사 없음</span>
+                      : dayEvents.map(renderEvent)}
                   </div>
-                  {date === today && <span className="today-tag">오늘</span>}
+                  <div className={`week-cell cell-tasks${dayTasks.length === 0 ? ' is-empty' : ''}`} data-label="할일">
+                    {dayTasks.length === 0
+                      ? <span className="cell-empty">—</span>
+                      : dayTasks.map(renderTask)}
+                  </div>
+                  <div className={`week-cell cell-documents${dayDocuments.length === 0 ? ' is-empty' : ''}`} data-label="공문 안내">
+                    {dayDocuments.length === 0
+                      ? <span className="cell-empty">—</span>
+                      : dayDocuments.map(renderDocument)}
+                  </div>
                 </div>
               );
             })}
@@ -713,7 +823,7 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode }) {
                 {overdueItems.map((item) => (
                   <div key={`${item.kind}-overdue-${item.id}`} className="overdue-row">
                     <span className="overdue-date">{formatKoreanDate(item.dueDate)}</span>
-                    <div className="overdue-item">{renderItem(item)}</div>
+                    <div className="overdue-item">{renderOverdueItem(item)}</div>
                   </div>
                 ))}
               </div>

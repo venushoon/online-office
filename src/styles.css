@@ -172,44 +172,103 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 /* ---------- 학교 행사: 주중(기본) 날짜 칩 목록 · 월중 달력, 같은 높이 ---------- */
 .events-body { height: 588px; overflow-y: auto; }
-.week-list { display: flex; flex-direction: column; }
-.week-row {
-  display: flex;
-  gap: 18px;
-  align-items: flex-start;
-  padding: 16px 4px;
-  border-top: 1px dashed var(--line);
-  min-height: 104px;
+.week-list { display: flex; flex-direction: column; min-height: 100%; }
+.week-grid {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 16px;
 }
-.week-row:first-child { border-top: 0; }
+.week-head {
+  padding: 6px 4px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.week-row {
+  flex: 1 0 auto;
+  align-items: start;
+  padding: 10px 4px;
+  border-top: 1px dashed var(--line);
+}
+.week-head + .week-row { border-top: 0; }
+.week-row.today { background: var(--today-bg); border-radius: 8px; }
+.week-date { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .date-chip {
-  flex: none;
-  width: 64px;
-  padding: 10px 0 12px;
-  border-radius: 12px;
+  width: 56px;
+  padding: 6px 0 7px;
+  border-radius: 10px;
   background: var(--chip-bg);
   text-align: center;
   color: var(--muted);
 }
-.date-chip span { display: block; font-size: 13px; }
-.date-chip strong { display: block; font-size: 26px; line-height: 1.15; color: var(--ink); }
+.date-chip span { display: block; font-size: 12px; line-height: 1.2; }
+.date-chip strong { display: block; font-size: 22px; line-height: 1.15; color: var(--ink); }
 .week-row.today .date-chip { background: var(--board); color: #bcd0c4; }
 .week-row.today .date-chip strong { color: #fff; }
-.week-events { flex: 1; min-width: 0; padding-top: 4px; display: flex; flex-direction: column; gap: 12px; }
-.week-event strong { display: block; font-size: 19px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.week-event span { display: block; margin-top: 2px; color: var(--muted); font-size: 15px; }
-.week-none { margin: 8px 0 0; color: var(--muted); font-size: 15px; }
 .today-tag {
-  flex: none;
-  margin-top: 6px;
-  background: var(--today-bg);
+  background: #fff;
   border: 1px solid var(--today);
   color: #8a5a12;
   border-radius: 999px;
-  padding: 2px 12px;
-  font-size: 13px;
+  padding: 0 9px;
+  font-size: 12px;
   font-weight: 700;
+  line-height: 1.6;
 }
+.week-cell { min-width: 0; display: flex; flex-direction: column; gap: 8px; padding-top: 2px; }
+.cell-empty { color: #b3bcb5; font-size: 14px; }
+.cell-item { min-width: 0; }
+.cell-item strong {
+  display: block;
+  font-size: 16px;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.cell-meta {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.cell-task, .cell-document {
+  border-left: 3px solid var(--accent);
+  padding-left: 9px;
+}
+.cell-document { border-left-color: #7a5aa6; }
+.cell-document.urgent { border-left-color: var(--today); }
+.cell-item.past { opacity: 0.55; }
+.cell-item-head { display: flex; gap: 7px; align-items: baseline; }
+.cell-item-head strong { flex: 1; min-width: 0; }
+.cell-item-head .cell-meta { flex: none; }
+.item-actions { flex: none; display: inline-flex; gap: 2px; }
+.item-action {
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 12px; padding: 1px 4px; cursor: pointer; border-radius: 4px;
+}
+.item-action:hover { color: var(--accent); background: var(--chip-bg); }
+@media (hover: hover) {
+  .item-actions { opacity: 0; transition: opacity 0.12s ease; }
+  .cell-item:hover .item-actions, .cell-item:focus-within .item-actions { opacity: 1; }
+}
+.cell-item .chips.compact { margin-top: 5px; gap: 4px; }
+.chips.compact .chip { padding: 1px 8px; font-size: 12px; }
+.cell-item .inline-form { margin-top: 8px; }
+.attachments.compact { margin-top: 3px; gap: 2px; }
+.attachments.compact .attach-row { font-size: 13px; flex-wrap: nowrap; }
+.attachments.compact .attach-row a,
+.attachments.compact .attach-file-link {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.attach-file-link {
+  border: 0; background: transparent; padding: 0; cursor: zoom-in;
+  color: var(--accent); font-weight: 600; font-size: inherit; text-align: left;
+}
+.attach-file-link:hover { text-decoration: underline; }
 
 .month-label { margin: 8px 0 10px; font-size: 18px; font-weight: 700; }
 .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
@@ -312,10 +371,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .board-trio .panel:last-child { grid-column: auto; }
   .topbar { padding: 14px 16px; }
   .events-body { height: auto; max-height: 640px; }
-  .week-row { min-height: 0; padding: 12px 2px; gap: 12px; }
-  .date-chip { width: 54px; }
-  .date-chip strong { font-size: 22px; }
-  .week-event strong { font-size: 17px; }
+  .week-head { display: none; }
+  .week-row {
+    grid-template-columns: 60px minmax(0, 1fr);
+    grid-template-areas: "date events" "date tasks" "date documents";
+    row-gap: 8px; padding: 12px 2px;
+  }
+  .week-date { grid-area: date; }
+  .cell-events { grid-area: events; }
+  .cell-tasks { grid-area: tasks; }
+  .cell-documents { grid-area: documents; }
+  .week-cell.is-empty { display: none; }
+  .week-cell::before {
+    content: attr(data-label);
+    color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  }
+  .cell-events::before { content: none; }
+  .date-chip { width: 50px; }
+  .date-chip strong { font-size: 20px; }
+  .cell-item strong { font-size: 15px; }
   .month-cell { min-height: 56px; padding: 4px 5px; font-size: 11px; }
   .month-event { padding: 1px 4px; }
   .due { margin-left: 0; }
@@ -375,36 +449,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .field-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .event-add-form { margin: 0 0 12px; }
 
-.day-item {
-  border: 1px solid var(--line); border-left: 4px solid var(--accent);
-  border-radius: 8px; padding: 8px 12px; background: #fff;
-}
-.day-item.day-document { border-left-color: #7a5aa6; }
-.day-item.day-document.urgent { border-color: var(--today); border-left-color: var(--today); background: var(--today-bg); }
-.day-item.past { opacity: 0.55; }
-.day-item-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.day-item-head strong { font-size: 16px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.day-item-head .head-actions { margin-left: auto; }
-.day-item-meta { color: var(--muted); font-size: 13px; flex: none; }
-.day-item-body { margin: 4px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-.kind-tag {
-  flex: none; font-size: 12px; font-weight: 700; border-radius: 4px; padding: 1px 7px;
-}
-.tag-task { background: #e3efe8; color: var(--accent); }
-.tag-document { background: #ece5f5; color: #5d4390; }
 .deadline-tag {
   flex: none; font-size: 12px; font-weight: 700; border-radius: 999px;
-  padding: 1px 9px; background: var(--chip-bg); color: var(--muted);
+  padding: 1px 9px; background: var(--chip-bg); color: var(--muted); line-height: 1.5;
 }
 .deadline-tag.urgent { background: var(--today); color: #fff; }
 .deadline-tag.past { background: var(--chip-bg); color: var(--muted); }
-.day-item .chips { margin-top: 8px; }
-.day-item .inline-form { margin-top: 8px; }
 
 .overdue-box { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
 .overdue-title { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 700; }
 .overdue-row { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
-.overdue-date { flex: none; width: 92px; color: var(--muted); font-size: 13px; padding-top: 10px; }
+.overdue-date { flex: none; width: 92px; color: var(--muted); font-size: 13px; padding-top: 3px; }
 .overdue-item { flex: 1; min-width: 0; }
 
 .month-event.month-task { background: #e3efe8; color: var(--accent); font-weight: 600; }
@@ -415,7 +470,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 @media (max-width: 900px) {
   .overdue-date { width: 76px; }
-  .day-item-head strong { font-size: 15px; }
 }
 
 /* ---------- 하단 공유드라이브 폴더 카드 ---------- */
@@ -444,3 +498,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 @media (max-width: 480px) {
   .folder-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- 추가 버튼 드롭다운 ---------- */
+.add-menu-wrap { position: relative; display: inline-flex; }
+.add-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  min-width: 216px; padding: 6px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(28, 36, 32, 0.16);
+  display: flex; flex-direction: column;
+}
+.add-menu button {
+  border: 0; background: transparent; text-align: left; cursor: pointer;
+  padding: 8px 10px; border-radius: 7px; font-weight: 700; color: var(--ink);
+  display: flex; flex-direction: column; gap: 1px;
+}
+.add-menu button span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.add-menu button:hover, .add-menu button:focus-visible { background: var(--chip-bg); }
