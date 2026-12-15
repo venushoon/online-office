@@ -25,12 +25,18 @@ export function useDashboard() {
   const [user, setUser] = useState(null);
   const [member, setMember] = useState(null);
   const [authError, setAuthError] = useState('');
+  const [storageError, setStorageError] = useState('');
   const [data, setData] = useState(() => (mode === 'demo' ? loadDemo() : null));
 
   // 데모: 변경 시 localStorage 저장
   useEffect(() => {
     if (mode === 'demo' && data) {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch { /* 용량 초과 무시 */ }
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        setStorageError('');
+      } catch {
+        setStorageError('브라우저 저장 공간이 가득 차서 데모 내용이 저장되지 않았어요. 첨부 사진·파일을 줄이거나 예시 초기화를 눌러 주세요.');
+      }
     }
   }, [mode, data]);
 
@@ -159,5 +165,5 @@ export function useDashboard() {
     },
   };
 
-  return { mode, user, member, data, actions, authError, signIn, signOut };
+  return { mode, user, member, data, actions, authError, storageError, signIn, signOut };
 }
