@@ -13,6 +13,16 @@ export const CLASSES = [
 
 export const ROOMS = ['체육관', '과학실', '음악실', '컴퓨터실', '도서관', '다목적실'];
 
+export const DEFAULT_SETTINGS = {
+  schoolName: '', // 비어 있으면 VITE_SCHOOL_NAME 또는 기본 제목 사용
+  defaultEventView: 'week',
+  useClassCheck: false,
+  classes: CLASSES,
+  rooms: ROOMS,
+  reservationUnitMinutes: 30,
+  admins: [{ name: '관리자(예시)', email: 'admin@example.kr' }],
+};
+
 // 오늘 날짜 기준으로 만든 가상 예시 데이터 (실제 학교·실명 아님)
 export function makeSeed() {
   const today = todayISO();
@@ -20,19 +30,19 @@ export function makeSeed() {
   const [mon, tue, wed, thu, fri] = week;
 
   const events = [
-    { id: uid(), date: mon, title: '전교 아침 조회', time: '08:40', place: '운동장' },
-    { id: uid(), date: tue, title: '3학년 현장체험학습', time: '09:00', place: '지역 박물관' },
-    { id: uid(), date: tue, title: '교직원 회의', time: '15:00', place: '교무실' },
-    { id: uid(), date: wed, title: '독서 행사: 동생아, 놀자', time: '10:30', place: '도서관' },
-    { id: uid(), date: thu, title: '5~6학년 무용 수업', time: '3~4교시', place: '체육관' },
-    { id: uid(), date: fri, title: '나이스 마감', time: '17:00', place: '' },
-    { id: uid(), date: addDays(today, 7), title: '학부모 공개수업', time: '10:00', place: '각 교실' },
-    { id: uid(), date: addDays(today, 12), title: '학교운영위원회', time: '16:00', place: '회의실' },
-    { id: uid(), date: addDays(today, -3), title: '교육과정 협의회', time: '15:30', place: '교무실' },
-    { id: uid(), date: addDays(today, 4), title: '전교 학생다모임', time: '10:40', place: '체육관' },
-    { id: uid(), date: addDays(today, 9), title: '방과후학교 발표회', time: '14:00', place: '다목적실' },
-    { id: uid(), date: addDays(today, 15), title: '학교폭력예방교육', time: '09:00', place: '각 교실' },
-    { id: uid(), date: addDays(today, 18), title: '겨울방학식', time: '10:00', place: '체육관' },
+    { id: uid(), date: mon, title: '전교 아침 조회' },
+    { id: uid(), date: tue, title: '3학년 현장체험학습' },
+    { id: uid(), date: tue, title: '교직원 회의' },
+    { id: uid(), date: wed, title: '독서 행사' },
+    { id: uid(), date: thu, title: '무용 수업' },
+    { id: uid(), date: fri, title: '행정 업무 마감' },
+    { id: uid(), date: addDays(today, 7), title: '학부모 공개수업' },
+    { id: uid(), date: addDays(today, 12), title: '학교운영위원회' },
+    { id: uid(), date: addDays(today, -3), title: '교육과정 협의회' },
+    { id: uid(), date: addDays(today, 4), title: '전교 학생다모임' },
+    { id: uid(), date: addDays(today, 9), title: '방과후학교 발표회' },
+    { id: uid(), date: addDays(today, 15), title: '학교폭력예방교육' },
+    { id: uid(), date: addDays(today, 18), title: '겨울방학식' },
   ];
 
   // 왼쪽: 한 달 동안 계속 보는 공지
@@ -50,22 +60,18 @@ export function makeSeed() {
   // 오른쪽 날짜 행에 행사와 함께 표시되는 할일 (제출 체크는 옵션)
   const tasks = [
     {
-      id: uid(), title: '겨울방학 계획서 제출', dueDate: fri, useSubmissionCheck: true,
-      targetClasses: allClasses,
+      id: uid(), title: '겨울방학 계획서 제출', dueDate: fri, targetClasses: allClasses,
       submissions: { kinder: true, g1: true, g2: true, g3: false, g4: true, g5: false, g6: false },
     },
     {
-      id: uid(), title: '생활기록부 점검표 제출', dueDate: today, useSubmissionCheck: true,
-      targetClasses: allClasses,
+      id: uid(), title: '생활기록부 점검표 제출', dueDate: today, targetClasses: allClasses,
       submissions: { kinder: true, g1: false, g2: true, g3: true, g4: false, g5: true, g6: true },
     },
     {
-      id: uid(), title: '교실 비품 신청서 확인', dueDate: wed, useSubmissionCheck: false,
-      targetClasses: allClasses, submissions: {},
+      id: uid(), title: '교실 비품 신청서 확인', dueDate: wed, targetClasses: allClasses, submissions: {},
     },
     {
-      id: uid(), title: '학년별 방학 과제 안내문 발송', dueDate: addDays(today, 3), useSubmissionCheck: false,
-      targetClasses: allClasses, submissions: {},
+      id: uid(), title: '학년별 방학 과제 안내문 발송', dueDate: addDays(today, 3), targetClasses: allClasses, submissions: {},
     },
   ];
 
@@ -73,20 +79,20 @@ export function makeSeed() {
   const documents = [
     {
       id: uid(), title: '겨울방학 돌봄교실 운영 계획 제출', dueDate: today,
-      target: '담임교사', body: '학년별 신청 현황을 붙임 양식에 작성해 제출해 주세요.',
+      body: '학년별 신청 현황을 붙임 양식에 작성해 제출해 주세요.',
       attachments: [{ id: uid(), kind: 'link', name: '붙임 양식(공유드라이브 예시)', url: 'https://drive.google.com/', size: 0 }],
     },
     {
       id: uid(), title: '학교폭력 실태조사 결과 보고', dueDate: addDays(today, 1),
-      target: '전 교직원', body: '조사 결과를 업무지원팀으로 회신해 주세요.',
+      body: '조사 결과를 업무지원팀으로 회신해 주세요.',
     },
     {
       id: uid(), title: '새 학년 교과서 신청', dueDate: addDays(today, 6),
-      target: '학년부장', body: '학년별 필요 수량을 확인해 신청해 주세요.',
+      body: '학년별 필요 수량을 확인해 신청해 주세요.',
     },
     {
       id: uid(), title: '11월 급식 운영 보고', dueDate: addDays(today, -8),
-      target: '업무지원팀', body: '제출이 끝난 공문 예시예요. 마감일이 지나면 이렇게 흐려져 아래로 내려갑니다.',
+      body: '제출이 끝난 공문 예시예요. 마감일이 지나면 이렇게 흐려져 아래로 내려갑니다.',
     },
   ];
 
@@ -127,6 +133,7 @@ export function makeSeed() {
   ];
 
   return {
+    settings: structuredClone(DEFAULT_SETTINGS),
     events, notices, tasks, documents, trips, reservations, meetings, driveFolders,
     lastSync: `${today} 07:00`,
   };

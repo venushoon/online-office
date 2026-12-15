@@ -24,14 +24,14 @@
 
 /**
  * 기존 아침 불러오기 코드가 가져오는 웍스 일정을
- * [{ date: 'yyyy-MM-dd', title: '행사명', time: '09:00', place: '장소' }, ...]
+ * [{ date: 'yyyy-MM-dd', title: '행사명' }, ...]
  * 형태로 돌려주도록 이 함수 안을 바꿔 주세요.
- * time, place는 없어도 됩니다.
+ * 행사명만 불러옵니다. 시간·장소는 저장하지도 표시하지도 않습니다.
  */
 function fetchWorksEvents_() {
   // TODO: 기존 웍스 캘린더 조회 코드를 호출해 위 형태로 변환해 반환
   // 예) return getWorksCalendarEvents().map(function (ev) {
-  //       return { date: ev.date, title: ev.summary, time: ev.time || '', place: ev.location || '' };
+  //       return { date: ev.date, title: ev.summary };
   //     });
   throw new Error('fetchWorksEvents_()를 기존 웍스 불러오기 코드와 연결해 주세요.');
 }
@@ -63,8 +63,6 @@ function syncEventsToFirestore(events) {
     firestorePatch_('events/' + id, {
       date: ev.date,
       title: ev.title,
-      time: ev.time || '',
-      place: ev.place || '',
       source: 'naver-works',
     });
   });
@@ -93,7 +91,7 @@ function syncDriveFoldersToFirestore() {
   folders.sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
   folders = folders.slice(0, 4);
 
-  // 관리자가 대시보드에서 고친 폴더(manual='true')는 이름·링크·순서를 유지
+  // 관리자가 설정에서 고친 폴더(manual='true')는 이름·링크·순서를 유지
   var existing = {};
   firestoreListIds_('driveFolders').forEach(function (doc) { existing[doc.id] = doc.fields; });
 
@@ -210,9 +208,9 @@ function toFirestoreFields_(obj) {
   return fields;
 }
 
-/** 날짜+제목+시간으로 일정 문서 ID를 고정 (중복 생성 방지) */
+/** 날짜+제목으로 일정 문서 ID를 고정 (중복 생성 방지) */
 function eventDocId_(ev) {
-  var raw = ev.date + '|' + ev.title + '|' + (ev.time || '');
+  var raw = ev.date + '|' + ev.title;
   var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw);
   return ev.date + '-' + digest.map(function (b) {
     return ('0' + (b & 0xff).toString(16)).slice(-2);

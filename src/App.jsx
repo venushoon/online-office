@@ -26,131 +26,6 @@ function Panel({ title, badge, children, action, className = '' }) {
     </section>
   );
 }
-
-function AddToggle({ open, onClick, label }) {
-  return (
-    <button type="button" className="btn btn-small" onClick={onClick}>
-      {open ? '닫기' : label}
-    </button>
-  );
-}
-
-export default function App() {
-  const { mode, user, member, data, actions, authError, storageError, signIn, signOut } = useDashboard();
-  const today = todayISO();
-
-  // 보기 전환: 실연동에서는 역할이 기준, 업무지원팀만 담임 보기로 미리 볼 수 있음
-  const realRole = mode === 'demo' ? null : member?.role;
-  const [view, setView] = useState('support');
-  const effectiveView = mode === 'firebase' && realRole === 'teacher' ? 'teacher' : view;
-  const canEdit = effectiveView === 'support' && (mode === 'demo' || realRole === 'support' || realRole === 'admin');
-  const [myClass, setMyClass] = useState(mode === 'firebase' ? '' : 'g4');
-  const [noticeFormOpen, setNoticeFormOpen] = useState(false);
-  const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
-
-  if (mode === 'firebase' && !user) {
-    return (
-      <div className="gate">
-        <h1>{SCHOOL_NAME}</h1>
-        <p>학교 Google 계정으로 로그인해 주세요.</p>
-        {authError && <p className="error">{authError}</p>}
-        <button type="button" className="btn btn-primary" onClick={signIn}>Google 계정으로 로그인</button>
-      </div>
-    );
-  }
-  if (mode === 'firebase' && user && !member) {
-    return (
-      <div className="gate">
-        <h1>{SCHOOL_NAME}</h1>
-        <p>{user.email}</p>
-        <p className="error">{authError || '허용 명단을 확인하고 있어요…'}</p>
-        <button type="button" className="btn" onClick={signOut}>로그아웃</button>
-      </div>
-    );
-  }
-  if (!data) {
-    return <div className="gate"><p>불러오는 중이에요…</p></div>;
-  }
-
-  return (
-    <div className="app">
-      <header className="topbar">
-        <div className="topbar-title">
-          <h1>{SCHOOL_NAME}</h1>
-          <p>{formatFullDate(today)}</p>
-        </div>
-        <div className="topbar-right">
-          <span className="sync-note">
-            {mode === 'demo'
-              ? '데모 모드 · 예시 데이터'
-              : `행사 동기화 ${data.lastSync || '기록 없음'}`}
-          </span>
-          <div className="view-switch" role="tablist" aria-label="보기 전환">
-            <button
-              type="button" role="tab" aria-selected={effectiveView === 'teacher'}
-              className={effectiveView === 'teacher' ? 'active' : ''}
-              onClick={() => setView('teacher')}
-            >담임교사</button>
-            <button
-              type="button" role="tab" aria-selected={effectiveView === 'support'}
-              className={effectiveView === 'support' ? 'active' : ''}
-              disabled={mode === 'firebase' && realRole === 'teacher'}
-              onClick={() => setView('support')}
-            >업무지원팀</button>
-          </div>
-          {effectiveView === 'teacher' && !(mode === 'firebase' && member?.classId) && (
-            <label className="class-select">
-              내 학급
-              <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
-                {CLASSES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-              </select>
-            </label>
-          )}
-          {mode === 'demo' && (
-            <button type="button" className="btn btn-ghost" onClick={actions.resetDemo}>예시 초기화</button>
-          )}
-          {mode === 'firebase' && (
-            <button type="button" className="btn btn-ghost" onClick={signOut}>
-              {member?.name || user.email} · 로그아웃
-            </button>
-          )}
-        </div>
-      </header>
-
-      {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
-      {storageError && <p className="error banner">{storageError}</p>}
-
-      <main className="board">
-        <div className="board-top">
-          <NoticesPanel
-            data={data} actions={actions} canEdit={canEdit} today={today}
-            formOpen={noticeFormOpen} setFormOpen={setNoticeFormOpen}
-          />
-          <EventsPanel
-            data={data} actions={actions} canEdit={canEdit}
-            view={effectiveView} myClass={effectiveClass} today={today} mode={mode}
-            onAddNotice={() => {
-              setNoticeFormOpen(true);
-              document.querySelector('.panel-tasks')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }}
-          />
-        </div>
-        <div className="board-trio">
-          <MeetingsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
-          <RoomsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
-          <TripsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
-        </div>
-        <DrivePanel data={data} actions={actions} canEdit={canEdit} mode={mode} />
-      </main>
-
-      <footer className="footer">
-        행사 일정은 네이버웍스 캘린더에서 입력하고, 이 화면은 불러오기만 해요.
-        {mode === 'demo' && ' 지금은 예시 데이터로 동작하는 데모예요. 입력한 내용은 이 브라우저에 저장돼요.'}
-      </footer>
-    </div>
-  );
-}
-
 /* ---------- 첨부 (사진·파일·링크) ---------- */
 function AttachmentList({ attachments, compact = false }) {
   const [lightbox, setLightbox] = useState(null);
@@ -339,24 +214,298 @@ function AttachmentPicker({ attachments, onChange }) {
   );
 }
 
-/* ---------- 왼쪽: 이달의 공지 (한 달 공지사항) ---------- */
-function NoticesPanel({ data, actions, canEdit, today, formOpen, setFormOpen }) {
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [pinned, setPinned] = useState(false);
-  const [attachments, setAttachments] = useState([]);
-  const [editing, setEditing] = useState(null); // {id, title, body, pinned, attachments}
-  const [formError, setFormError] = useState('');
 
-  const notices = [...data.notices].sort((a, b) =>
-    Number(b.pinned || false) - Number(a.pinned || false) || (b.date || '').localeCompare(a.date || ''));
+export default function App() {
+  const { mode, user, member, data, actions, authError, storageError, signIn, signOut } = useDashboard();
+  const today = todayISO();
+  const settings = data?.settings || {};
+  const schoolName = settings.schoolName || SCHOOL_NAME;
+  const classes = settings.classes?.length ? settings.classes : CLASSES;
+  // 데모: 관리자/일반 교직원 보기 전환으로 설정 접근 차이를 보여준다.
+  // 실연동: members role=admin 또는 설정 관리자 명단 이메일이면 관리자.
+  const [demoAdmin, setDemoAdmin] = useState(true);
+  const isAdmin = mode === 'demo'
+    ? demoAdmin
+    : member?.role === 'admin'
+      || (settings.admins || []).some((a) => a.email && a.email === user?.email);
+  const [modal, setModal] = useState(null); // {kind, item?}
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [myClass, setMyClass] = useState('g4');
+  const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
+
+  if (mode === 'firebase' && !user) {
+    return (
+      <div className="gate">
+        <h1>{schoolName}</h1>
+        <p>학교 Google 계정으로 로그인해 주세요.</p>
+        {authError && <p className="error">{authError}</p>}
+        <button type="button" className="btn btn-primary" onClick={signIn}>Google 계정으로 로그인</button>
+      </div>
+    );
+  }
+  if (mode === 'firebase' && user && !member) {
+    return (
+      <div className="gate">
+        <h1>{schoolName}</h1>
+        <p>{user.email}</p>
+        <p className="error">{authError || '허용 명단을 확인하고 있어요…'}</p>
+        <button type="button" className="btn" onClick={signOut}>로그아웃</button>
+      </div>
+    );
+  }
+  if (!data) return <div className="gate"><p>불러오는 중이에요…</p></div>;
+
+  const openModal = (kind, item = null, extra = {}) => setModal({ kind, item, ...extra });
 
   return (
+    <div className="app">
+      <header className="topbar">
+        <div className="topbar-title">
+          <h1>{schoolName}</h1>
+          <p>{formatFullDate(today)}</p>
+        </div>
+        <div className="topbar-right">
+          <span className="sync-note">
+            {mode === 'demo' ? '데모 모드 · 예시 데이터' : `행사 동기화 ${data.lastSync || '기록 없음'}`}
+          </span>
+          {mode === 'demo' && (
+            <div className="view-switch" role="tablist" aria-label="관리자 보기 전환">
+              <button type="button" role="tab" aria-selected={!demoAdmin}
+                className={!demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(false)}>일반 교직원</button>
+              <button type="button" role="tab" aria-selected={demoAdmin}
+                className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
+            </div>
+          )}
+          {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
+            <label className="class-select">
+              내 학급
+              <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
+                {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </label>
+          )}
+          {isAdmin && (
+            <button type="button" className="btn btn-ghost" onClick={() => setSettingsOpen(true)}>
+              ⚙ 설정
+            </button>
+          )}
+          {mode === 'demo' && (
+            <button type="button" className="btn btn-ghost" onClick={actions.resetDemo}>예시 초기화</button>
+          )}
+          {mode === 'firebase' && (
+            <button type="button" className="btn btn-ghost" onClick={signOut}>
+              {member?.name || user.email} · 로그아웃
+            </button>
+          )}
+        </div>
+      </header>
+
+      {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
+      {storageError && <p className="error banner">{storageError}</p>}
+
+      <main className="board">
+        <div className="board-top">
+          <NoticesPanel data={data} actions={actions} openModal={openModal} />
+          <EventsPanel
+            data={data} actions={actions} openModal={openModal}
+            settings={settings} classes={classes} myClass={effectiveClass}
+            today={today} mode={mode}
+          />
+        </div>
+        <div className="board-trio">
+          <MeetingsPanel data={data} actions={actions} openModal={openModal} />
+          <RoomsPanel data={data} actions={actions} openModal={openModal} settings={settings} classes={classes} today={today} />
+          <TripsPanel data={data} actions={actions} openModal={openModal} today={today} />
+        </div>
+        <DrivePanel data={data} mode={mode} />
+      </main>
+
+      <footer className="footer">
+        행사 일정은 네이버웍스 캘린더에서 입력하고, 이 화면은 행사명만 불러와요.
+        할일·안내·공문은 교직원 누구나 적을 수 있어요.
+        {mode === 'demo' && ' 지금은 예시 데이터로 동작하는 데모예요. 입력한 내용은 이 브라우저에 저장돼요.'}
+      </footer>
+
+      {modal && (
+        <ItemModal
+          modal={modal} data={data} actions={actions} settings={settings}
+          classes={classes} today={today} onClose={() => setModal(null)}
+        />
+      )}
+      {settingsOpen && isAdmin && (
+        <SettingsModal
+          data={data} actions={actions} mode={mode}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ---------- 모달 공통 ---------- */
+function Modal({ title, onClose, children, wide = false }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+      <div
+        className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="modal-head">
+          <h2>{title}</h2>
+          <button type="button" className="modal-x" aria-label="닫기" onClick={onClose}>×</button>
+        </header>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+const MODAL_TITLES = {
+  notices: '이달의 공지', tasks: '할일', documents: '공문 안내',
+  trips: '출장', meetings: '회의록', reservations: '특별실 예약',
+};
+
+/* 추가·수정 입력 모달 (전 패널 공통) */
+function ItemModal({ modal, data, actions, settings, classes, today, onClose }) {
+  const { kind, item } = modal;
+  const editing = Boolean(item);
+  const [form, setForm] = useState(() => ({
+    title: item?.title || '', body: item?.body || '', pinned: Boolean(item?.pinned),
+    dueDate: item?.dueDate || today, date: item?.date || modal.date || today,
+    name: item?.name || '', reason: item?.reason || '', place: item?.place || '',
+    time: item?.time || '', agenda: item?.agenda || '', decision: item?.decision || '',
+    room: item?.room || settings.rooms?.[0] || ROOMS[0],
+    start: item?.start || '10:00', end: item?.end || '11:00',
+    classLabel: item?.classLabel || classes[0]?.label || '1학년', purpose: item?.purpose || '',
+    attachments: item?.attachments || [],
+  }));
+  const [error, setError] = useState('');
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const hasAttachments = ['notices', 'tasks', 'documents'].includes(kind);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (hasAttachments) {
+      const problem = validateAttachments(form.attachments);
+      if (problem) { setError(problem); return; }
+    }
+    let payload;
+    if (kind === 'notices') {
+      payload = { date: item?.date || today, title: form.title.trim(), body: form.body.trim(), pinned: form.pinned, attachments: form.attachments };
+    } else if (kind === 'tasks') {
+      payload = {
+        title: form.title.trim(), dueDate: form.dueDate, attachments: form.attachments,
+        ...(editing ? {} : { targetClasses: classes.map((c) => c.id), submissions: {} }),
+      };
+    } else if (kind === 'documents') {
+      payload = { title: form.title.trim(), dueDate: form.dueDate, body: form.body.trim(), attachments: form.attachments };
+    } else if (kind === 'trips') {
+      payload = { name: form.name.trim(), reason: form.reason.trim(), place: form.place.trim(), time: form.time.trim(), date: form.date };
+    } else if (kind === 'meetings') {
+      payload = { title: form.title.trim(), agenda: form.agenda.trim(), decision: form.decision.trim(), date: form.date, done: Boolean(form.decision.trim()) };
+    } else if (kind === 'reservations') {
+      payload = { room: form.room, date: form.date, start: form.start, end: form.end, classLabel: form.classLabel, purpose: form.purpose.trim() };
+      if (payload.start >= payload.end) { setError('끝 시간이 시작 시간보다 빨라요.'); return; }
+      const overlaps = data.reservations.some((r) => r.id !== item?.id
+        && r.room === payload.room && r.date === payload.date
+        && payload.start < r.end && r.start < payload.end);
+      if (overlaps) { setError('같은 시간에 이미 예약이 있어요. 다른 시간을 골라 주세요.'); return; }
+    }
+    setError('');
+    if (editing) await actions.updateItem(kind, item.id, payload);
+    else await actions.addItem(kind, payload);
+    onClose();
+  };
+
+  return (
+    <Modal title={`${MODAL_TITLES[kind]} ${editing ? '수정' : '추가'}`} onClose={onClose}>
+      <form className="modal-form" onSubmit={submit}>
+        {kind === 'notices' && (<>
+          <input autoFocus value={form.title} required placeholder="공지 제목" onChange={(e) => set({ title: e.target.value })} />
+          <input value={form.body} placeholder="내용 (선택)" onChange={(e) => set({ body: e.target.value })} />
+          <label className="check-toggle">
+            <input type="checkbox" checked={form.pinned} onChange={(e) => set({ pinned: e.target.checked })} />
+            맨 위에 고정
+          </label>
+        </>)}
+        {kind === 'tasks' && (<>
+          <input autoFocus value={form.title} required placeholder="할일 이름 (예: 겨울방학 계획서 제출)" onChange={(e) => set({ title: e.target.value })} />
+          <label className="field-label">날짜
+            <input type="date" value={form.dueDate} required onChange={(e) => set({ dueDate: e.target.value })} />
+          </label>
+        </>)}
+        {kind === 'documents' && (<>
+          <input autoFocus value={form.title} required placeholder="공문 제목" onChange={(e) => set({ title: e.target.value })} />
+          <label className="field-label">마감일
+            <input type="date" value={form.dueDate} required onChange={(e) => set({ dueDate: e.target.value })} />
+          </label>
+          <input value={form.body} placeholder="안내 내용 (선택)" onChange={(e) => set({ body: e.target.value })} />
+        </>)}
+        {kind === 'trips' && (<>
+          <input autoFocus value={form.name} required placeholder="이름" onChange={(e) => set({ name: e.target.value })} />
+          <input value={form.reason} required placeholder="사유" onChange={(e) => set({ reason: e.target.value })} />
+          <input value={form.place} placeholder="장소" onChange={(e) => set({ place: e.target.value })} />
+          <input value={form.time} placeholder="시간 예: 13:00~17:00" onChange={(e) => set({ time: e.target.value })} />
+          <label className="field-label">날짜
+            <input type="date" value={form.date} required onChange={(e) => set({ date: e.target.value })} />
+          </label>
+        </>)}
+        {kind === 'meetings' && (<>
+          <input autoFocus value={form.title} required placeholder="회의 이름" onChange={(e) => set({ title: e.target.value })} />
+          <input value={form.agenda} placeholder="안건" onChange={(e) => set({ agenda: e.target.value })} />
+          <input value={form.decision} placeholder="결정 사항 (회의 후 입력 가능)" onChange={(e) => set({ decision: e.target.value })} />
+          <label className="field-label">날짜
+            <input type="date" value={form.date} required onChange={(e) => set({ date: e.target.value })} />
+          </label>
+        </>)}
+        {kind === 'reservations' && (<>
+          <label className="field-label">특별실
+            <select value={form.room} onChange={(e) => set({ room: e.target.value })}>
+              {(settings.rooms?.length ? settings.rooms : ROOMS).map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+          <label className="field-label">날짜
+            <input type="date" value={form.date} required onChange={(e) => set({ date: e.target.value })} />
+          </label>
+          <span className="time-range">
+            <input type="time" step={(settings.reservationUnitMinutes || 30) * 60} value={form.start} required onChange={(e) => set({ start: e.target.value })} />
+            ~
+            <input type="time" step={(settings.reservationUnitMinutes || 30) * 60} value={form.end} required onChange={(e) => set({ end: e.target.value })} />
+          </span>
+          <label className="field-label">사용 학급·부서
+            <select value={form.classLabel} onChange={(e) => set({ classLabel: e.target.value })}>
+              {classes.map((c) => <option key={c.id} value={c.label}>{c.label}</option>)}
+              <option value="업무지원팀">업무지원팀</option>
+            </select>
+          </label>
+          <input value={form.purpose} placeholder="용도 (선택)" onChange={(e) => set({ purpose: e.target.value })} />
+        </>)}
+        {hasAttachments && (
+          <AttachmentPicker attachments={form.attachments} onChange={(attachments) => set({ attachments })} />
+        )}
+        {error && <p className="error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn" onClick={onClose}>취소</button>
+          <button type="submit" className="btn btn-primary">{editing ? '수정 저장' : '등록'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/* ---------- 왼쪽: 이달의 공지 ---------- */
+function NoticesPanel({ data, actions, openModal }) {
+  const notices = [...data.notices].sort((a, b) =>
+    Number(b.pinned || false) - Number(a.pinned || false) || (b.date || '').localeCompare(a.date || ''));
+  return (
     <Panel
-      className="panel-tasks"
-      title="이달의 공지"
-      badge="한 달 공지사항"
-      action={canEdit && <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="공지 추가" />}
+      className="panel-tasks" title="이달의 공지" badge="한 달 공지사항"
+      action={<button type="button" className="btn btn-small" onClick={() => openModal('notices')}>공지 추가</button>}
     >
       <p className="hint panel-intro">한 달 동안 계속 확인하는 공지를 올려 두는 곳이에요. 날짜별 할일과 공문 안내는 오른쪽 학교 행사 화면에서 날짜와 함께 보여요.</p>
       {notices.map((n) => (
@@ -365,84 +514,18 @@ function NoticesPanel({ data, actions, canEdit, today, formOpen, setFormOpen }) 
             <strong>{n.pinned ? '📌 ' : ''}{n.title}</strong>
             {n.body && <p>{n.body}</p>}
             <AttachmentList attachments={n.attachments} />
-            {editing?.id === n.id && (
-              <form
-                className="inline-form"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!editing.title.trim()) return;
-                  const problem = validateAttachments(editing.attachments);
-                  if (problem) { setFormError(problem); return; }
-                  setFormError('');
-                  await actions.updateItem('notices', n.id, {
-                    title: editing.title.trim(), body: editing.body.trim(),
-                    pinned: editing.pinned, attachments: editing.attachments,
-                  });
-                  setEditing(null);
-                }}
-              >
-                <input value={editing.title} required placeholder="공지 제목"
-                  onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
-                <input value={editing.body} placeholder="내용 (선택)"
-                  onChange={(e) => setEditing({ ...editing, body: e.target.value })} />
-                <label className="check-toggle">
-                  <input type="checkbox" checked={editing.pinned}
-                    onChange={(e) => setEditing({ ...editing, pinned: e.target.checked })} />
-                  맨 위에 고정
-                </label>
-                <AttachmentPicker attachments={editing.attachments}
-                  onChange={(next) => setEditing({ ...editing, attachments: next })} />
-                {formError && <p className="error">{formError}</p>}
-                <span className="head-actions">
-                  <button type="submit" className="btn btn-primary">수정 저장</button>
-                  <button type="button" className="btn" onClick={() => setEditing(null)}>취소</button>
-                </span>
-              </form>
-            )}
           </div>
-          {canEdit && (
-            <span className="head-actions">
-              <button type="button" className="btn btn-mini"
-                onClick={() => setEditing({ id: n.id, title: n.title, body: n.body || '', pinned: Boolean(n.pinned), attachments: n.attachments || [] })}
-              >수정</button>
-              <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('notices', n.id)}>삭제</button>
-            </span>
-          )}
+          <span className="head-actions">
+            <button type="button" className="btn btn-mini" onClick={() => openModal('notices', n)}>수정</button>
+            <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('notices', n.id)}>삭제</button>
+          </span>
         </article>
       ))}
       {notices.length === 0 && <p className="empty">등록된 공지가 없어요.</p>}
-
-      {formOpen && canEdit && (
-        <form
-          className="inline-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!title.trim()) return;
-            const problem = validateAttachments(attachments);
-            if (problem) { setFormError(problem); return; }
-            setFormError('');
-            await actions.addItem('notices', {
-              date: today, title: title.trim(), body: body.trim(), pinned, attachments,
-            });
-            setTitle(''); setBody(''); setPinned(false); setAttachments([]); setFormOpen(false);
-          }}
-        >
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="공지 제목" required />
-          <input value={body} onChange={(e) => setBody(e.target.value)} placeholder="내용 (선택)" />
-          <label className="check-toggle">
-            <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
-            맨 위에 고정
-          </label>
-          <AttachmentPicker attachments={attachments} onChange={setAttachments} />
-          {formError && <p className="error">{formError}</p>}
-          <button type="submit" className="btn btn-primary">공지 등록</button>
-        </form>
-      )}
     </Panel>
   );
 }
 
-/* ---------- 오른쪽 날짜 행에 함께 보이는 할일·공문 조각 ---------- */
 function deadlineInfo(dueDate, today) {
   if (!dueDate) return { label: '', state: '' };
   const diff = Math.round((new Date(`${dueDate}T00:00:00`) - new Date(`${today}T00:00:00`)) / 86400000);
@@ -452,23 +535,18 @@ function deadlineInfo(dueDate, today) {
   return { label: `D-${diff}`, state: '' };
 }
 
-function SubmissionChips({ task, actions, canEdit, view, myClass }) {
-  const targets = task.targetClasses?.length ? task.targetClasses : CLASSES.map((c) => c.id);
-  const canToggle = (classId) => canEdit || (view === 'teacher' && classId === myClass);
+function SubmissionChips({ task, actions, classes, myClass }) {
   return (
     <div className="chips compact">
-      {targets.map((classId) => {
-        const label = CLASSES.find((c) => c.id === classId)?.label || classId;
-        const submitted = Boolean(task.submissions?.[classId]);
+      {classes.map((c) => {
+        const submitted = Boolean(task.submissions?.[c.id]);
         return (
           <button
-            key={classId} type="button"
-            className={`chip${submitted ? ' done' : ''}${classId === myClass && view === 'teacher' ? ' mine' : ''}`}
-            disabled={!canToggle(classId)}
-            title={canToggle(classId) ? '눌러서 제출 상태 바꾸기' : ''}
-            onClick={() => actions.toggleSubmission(task, classId)}
+            key={c.id} type="button" title="눌러서 제출 상태 바꾸기"
+            className={`chip${submitted ? ' done' : ''}${c.id === myClass ? ' mine' : ''}`}
+            onClick={() => actions.toggleSubmission(task, c.id)}
           >
-            {submitted ? '✓ ' : ''}{label}
+            {submitted ? '✓ ' : ''}{c.label}
           </button>
         );
       })}
@@ -476,22 +554,14 @@ function SubmissionChips({ task, actions, canEdit, view, myClass }) {
   );
 }
 
-/* ---------- 학교 행사 (주중 기본 · 월중 전환, 같은 큰 화면)
-   주중행사는 요일 | 행사명 | 할일 | 공문 안내 열 구조로,
-   날짜 행마다 불러온 행사와 직접 입력한 할일·공문이 옆 셀에 나란히 들어간다 ---------- */
-const DOC_TARGETS = ['전 교직원', '담임교사', '업무지원팀', '학년부장'];
-
-function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAddNotice }) {
-  const [eventMode, setEventMode] = useState('week');
-  const [formKind, setFormKind] = useState(null); // 'tasks' | 'documents' | null
+/* ---------- 학교 행사: 요일 | 행사명 | 할일 | 공문 안내 ---------- */
+function EventsPanel({ data, actions, openModal, settings, classes, myClass, today, mode }) {
+  const [eventMode, setEventMode] = useState(settings.defaultEventView === 'month' ? 'month' : 'week');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const addMenuRef = useRef(null);
-
   useEffect(() => {
     if (!addMenuOpen) return undefined;
-    const onPointerDown = (e) => {
-      if (!addMenuRef.current?.contains(e.target)) setAddMenuOpen(false);
-    };
+    const onPointerDown = (e) => { if (!addMenuRef.current?.contains(e.target)) setAddMenuOpen(false); };
     const onKeyDown = (e) => { if (e.key === 'Escape') setAddMenuOpen(false); };
     document.addEventListener('mousedown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
@@ -501,28 +571,14 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
     };
   }, [addMenuOpen]);
 
-  const pickAddKind = (kind) => {
-    setAddMenuOpen(false);
-    if (kind === 'notices') { setFormKind(null); onAddNotice?.(); return; }
-    setFormKind(formKind === kind ? null : kind);
-  };
-  const [editing, setEditing] = useState(null); // {kind, id, title, dueDate, body, target, useSubmissionCheck, attachments}
-  const [formError, setFormError] = useState('');
-  const [taskForm, setTaskForm] = useState({ title: '', dueDate: today, useSubmissionCheck: true, attachments: [] });
-  const [docForm, setDocForm] = useState({ title: '', dueDate: today, target: DOC_TARGETS[0], body: '', attachments: [] });
-
   const tasks = data.tasks || [];
   const documents = data.documents || [];
-
   const byDate = useMemo(() => {
     const map = {};
     const push = (date, item) => { if (date) (map[date] ||= []).push(item); };
     data.events.forEach((ev) => push(ev.date, { kind: 'event', ...ev }));
     tasks.forEach((t) => push(t.dueDate, { kind: 'task', ...t }));
     documents.forEach((d) => push(d.dueDate, { kind: 'document', ...d }));
-    const order = { event: 0, task: 1, document: 2 };
-    Object.values(map).forEach((list) => list.sort((a, b) =>
-      order[a.kind] - order[b.kind] || (a.time || '').localeCompare(b.time || '')));
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.events, data.tasks, data.documents]);
@@ -530,135 +586,31 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
   const week = weekDates(today);
   const weekRows = week.filter((date, i) => i < 5 || (byDate[date] || []).length > 0);
   const monthLabel = `${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`;
-
-  // 주간 화면 밖으로 밀린 마감 지난 할일·공문은 아래에 흐리게 모아 표시
   const overdueItems = [
     ...tasks.filter((t) => t.dueDate < week[0]).map((t) => ({ kind: 'task', ...t })),
     ...documents.filter((d) => d.dueDate < week[0]).map((d) => ({ kind: 'document', ...d })),
   ].sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
 
-  const submitTask = async (e) => {
-    e.preventDefault();
-    if (!taskForm.title.trim()) return;
-    const problem = validateAttachments(taskForm.attachments);
-    if (problem) { setFormError(problem); return; }
-    setFormError('');
-    await actions.addItem('tasks', {
-      title: taskForm.title.trim(), dueDate: taskForm.dueDate,
-      useSubmissionCheck: taskForm.useSubmissionCheck,
-      targetClasses: CLASSES.map((c) => c.id), submissions: {},
-      attachments: taskForm.attachments,
-    });
-    setTaskForm({ title: '', dueDate: today, useSubmissionCheck: true, attachments: [] });
-    setFormKind(null);
-  };
-
-  const submitDocument = async (e) => {
-    e.preventDefault();
-    if (!docForm.title.trim()) return;
-    const problem = validateAttachments(docForm.attachments);
-    if (problem) { setFormError(problem); return; }
-    setFormError('');
-    await actions.addItem('documents', {
-      title: docForm.title.trim(), dueDate: docForm.dueDate,
-      target: docForm.target, body: docForm.body.trim(),
-      attachments: docForm.attachments,
-    });
-    setDocForm({ title: '', dueDate: today, target: DOC_TARGETS[0], body: '', attachments: [] });
-    setFormKind(null);
-  };
-
-  const submitEdit = async (e) => {
-    e.preventDefault();
-    if (!editing.title.trim()) return;
-    const problem = validateAttachments(editing.attachments);
-    if (problem) { setFormError(problem); return; }
-    setFormError('');
-    const patch = editing.kind === 'tasks'
-      ? {
-          title: editing.title.trim(), dueDate: editing.dueDate,
-          useSubmissionCheck: editing.useSubmissionCheck, attachments: editing.attachments,
-        }
-      : {
-          title: editing.title.trim(), dueDate: editing.dueDate,
-          target: editing.target, body: editing.body.trim(), attachments: editing.attachments,
-        };
-    await actions.updateItem(editing.kind, editing.id, patch);
-    setEditing(null);
-  };
-
-  const editForm = editing && (
-    <form className="inline-form" onSubmit={submitEdit}>
-      <input value={editing.title} required placeholder={editing.kind === 'tasks' ? '할일 이름' : '공문 제목'}
-        onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
-      <label className="field-label">
-        {editing.kind === 'tasks' ? '날짜' : '마감일'}
-        <input type="date" value={editing.dueDate} required
-          onChange={(e) => setEditing({ ...editing, dueDate: e.target.value })} />
-      </label>
-      {editing.kind === 'tasks' ? (
-        <label className="check-toggle">
-          <input type="checkbox" checked={editing.useSubmissionCheck}
-            onChange={(e) => setEditing({ ...editing, useSubmissionCheck: e.target.checked })} />
-          학급별 제출 체크 사용
-        </label>
-      ) : (
-        <>
-          <label className="field-label">
-            대상
-            <select value={editing.target} onChange={(e) => setEditing({ ...editing, target: e.target.value })}>
-              {DOC_TARGETS.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </label>
-          <input value={editing.body} placeholder="안내 내용 (선택)"
-            onChange={(e) => setEditing({ ...editing, body: e.target.value })} />
-        </>
-      )}
-      <AttachmentPicker attachments={editing.attachments}
-        onChange={(attachments) => setEditing({ ...editing, attachments })} />
-      {formError && <p className="error">{formError}</p>}
-      <span className="head-actions">
-        <button type="submit" className="btn btn-primary">수정 저장</button>
-        <button type="button" className="btn" onClick={() => setEditing(null)}>취소</button>
-      </span>
-    </form>
-  );
-
-  const itemActions = (kind, item, editState) => canEdit && (
+  const itemActions = (kind, item) => (
     <span className="item-actions">
-      <button type="button" className="item-action" onClick={() => setEditing(editState)}>수정</button>
+      <button type="button" className="item-action" onClick={() => openModal(kind, item)}>수정</button>
       <button type="button" className="item-action" onClick={() => actions.deleteItem(kind, item.id)}>삭제</button>
     </span>
   );
 
-  const renderEvent = (item) => (
-    <div key={`event-${item.id}`} className="cell-item cell-event">
-      <strong title={item.title}>{item.title}</strong>
-      {(item.time || item.place) && (
-        <span className="cell-meta">{[item.time, item.place].filter(Boolean).join(' · ')}</span>
-      )}
-    </div>
-  );
-
   const renderTask = (item) => {
-    const useCheck = item.useSubmissionCheck !== false;
-    const targets = item.targetClasses?.length ? item.targetClasses : CLASSES.map((c) => c.id);
-    const done = targets.filter((id) => item.submissions?.[id]).length;
+    const done = classes.filter((c) => item.submissions?.[c.id]).length;
     const dl = deadlineInfo(item.dueDate, today);
     return (
-      <div key={`task-${item.id}`} className={`cell-item cell-task${dl.state === 'past' && done < targets.length ? ' past' : ''}`}>
+      <div key={`task-${item.id}`} className={`cell-item cell-task${dl.state === 'past' ? ' past' : ''}`}>
         <div className="cell-item-head">
           <strong title={item.title}>{item.title}</strong>
-          {useCheck && <span className="cell-meta">{done}/{targets.length} 제출</span>}
-          {itemActions('tasks', item, {
-            kind: 'tasks', id: item.id, title: item.title, dueDate: item.dueDate,
-            useSubmissionCheck: useCheck, attachments: item.attachments || [],
-          })}
+          {settings.useClassCheck && <span className="cell-meta">{done}/{classes.length} 제출</span>}
+          {itemActions('tasks', item)}
         </div>
         <AttachmentList attachments={item.attachments} compact />
-        {editing?.kind === 'tasks' && editing.id === item.id && editForm}
-        {useCheck && (
-          <SubmissionChips task={item} actions={actions} canEdit={canEdit} view={view} myClass={myClass} />
+        {settings.useClassCheck && (
+          <SubmissionChips task={item} actions={actions} classes={classes} myClass={myClass} />
         )}
       </div>
     );
@@ -671,58 +623,37 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
         <div className="cell-item-head">
           <strong title={item.title}>{item.title}</strong>
           <span className={`deadline-tag ${dl.state}`}>{dl.label}</span>
-          {itemActions('documents', item, {
-            kind: 'documents', id: item.id, title: item.title, dueDate: item.dueDate,
-            target: item.target || DOC_TARGETS[0], body: item.body || '', attachments: item.attachments || [],
-          })}
+          {itemActions('documents', item)}
         </div>
-        {(item.target || item.body) && (
-          <span className="cell-meta" title={item.body || ''}>
-            {[item.target, item.body].filter(Boolean).join(' · ')}
-          </span>
-        )}
+        {item.body && <span className="cell-meta" title={item.body}>{item.body}</span>}
         <AttachmentList attachments={item.attachments} compact />
-        {editing?.kind === 'documents' && editing.id === item.id && editForm}
       </div>
     );
   };
 
-  const renderOverdueItem = (item) => (item.kind === 'task' ? renderTask(item) : renderDocument(item));
-
   return (
     <Panel
-      className="panel-events"
-      title="학교 행사"
-      badge={mode === 'demo' ? '행사 Naver Works 불러오기 · 예시' : `행사 Naver Works · 동기화 ${data.lastSync || '-'}`}
+      className="panel-events" title="학교 행사"
+      badge={mode === 'demo' ? '행사명만 불러오기 · 예시' : `행사명만 불러오기 · 동기화 ${data.lastSync || '-'}`}
       action={(
         <span className="head-actions">
-          {canEdit && (
-            <span className="add-menu-wrap" ref={addMenuRef}>
-              <button
-                type="button" className="btn btn-small"
-                aria-haspopup="menu" aria-expanded={addMenuOpen}
-                onClick={() => setAddMenuOpen(!addMenuOpen)}
-              >
-                추가 ▾
-              </button>
-              {addMenuOpen && (
-                <span className="add-menu" role="menu" aria-label="추가할 항목 선택">
-                  <button type="button" role="menuitem" onClick={() => pickAddKind('tasks')}>
-                    할일
-                    <span>날짜별 할일 · 제출 체크 선택</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => pickAddKind('documents')}>
-                    공문 안내
-                    <span>마감일 · 대상 · 첨부</span>
-                  </button>
-                  <button type="button" role="menuitem" onClick={() => pickAddKind('notices')}>
-                    기타
-                    <span>이달의 공지 입력</span>
-                  </button>
-                </span>
-              )}
-            </span>
-          )}
+          <span className="add-menu-wrap" ref={addMenuRef}>
+            <button type="button" className="btn btn-small" aria-haspopup="menu" aria-expanded={addMenuOpen}
+              onClick={() => setAddMenuOpen(!addMenuOpen)}>추가 ▾</button>
+            {addMenuOpen && (
+              <span className="add-menu" role="menu" aria-label="추가할 항목 선택">
+                <button type="button" role="menuitem" onClick={() => { setAddMenuOpen(false); openModal('tasks'); }}>
+                  할일<span>날짜별 할일 입력</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setAddMenuOpen(false); openModal('documents'); }}>
+                  공문 안내<span>마감일 · 첨부</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setAddMenuOpen(false); openModal('notices'); }}>
+                  기타<span>이달의 공지 입력</span>
+                </button>
+              </span>
+            )}
+          </span>
           <div className="view-switch small" role="tablist" aria-label="행사 보기">
             <button type="button" role="tab" aria-selected={eventMode === 'week'} className={eventMode === 'week' ? 'active' : ''} onClick={() => setEventMode('week')}>주중행사</button>
             <button type="button" role="tab" aria-selected={eventMode === 'month'} className={eventMode === 'month' ? 'active' : ''} onClick={() => setEventMode('month')}>월중행사</button>
@@ -730,59 +661,11 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
         </span>
       )}
     >
-      {formKind === 'tasks' && canEdit && (
-        <form className="inline-form event-add-form" onSubmit={submitTask}>
-          <input value={taskForm.title} onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
-            placeholder="할일 이름 (예: 겨울방학 계획서 제출)" required />
-          <label className="field-label">
-            날짜
-            <input type="date" value={taskForm.dueDate} required
-              onChange={(e) => setTaskForm({ ...taskForm, dueDate: e.target.value })} />
-          </label>
-          <label className="check-toggle">
-            <input type="checkbox" checked={taskForm.useSubmissionCheck}
-              onChange={(e) => setTaskForm({ ...taskForm, useSubmissionCheck: e.target.checked })} />
-            학급별 제출 체크 사용
-            <span className="check-toggle-note">켜면 학급별 제출 칩이 붙고, 끄면 내용만 표시돼요</span>
-          </label>
-          <AttachmentPicker attachments={taskForm.attachments}
-            onChange={(attachments) => setTaskForm({ ...taskForm, attachments })} />
-          {formError && <p className="error">{formError}</p>}
-          <button type="submit" className="btn btn-primary">할일 등록</button>
-        </form>
-      )}
-      {formKind === 'documents' && canEdit && (
-        <form className="inline-form event-add-form" onSubmit={submitDocument}>
-          <input value={docForm.title} onChange={(e) => setDocForm({ ...docForm, title: e.target.value })}
-            placeholder="공문 제목" required />
-          <label className="field-label">
-            마감일
-            <input type="date" value={docForm.dueDate} required
-              onChange={(e) => setDocForm({ ...docForm, dueDate: e.target.value })} />
-          </label>
-          <label className="field-label">
-            대상
-            <select value={docForm.target} onChange={(e) => setDocForm({ ...docForm, target: e.target.value })}>
-              {DOC_TARGETS.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </label>
-          <input value={docForm.body} onChange={(e) => setDocForm({ ...docForm, body: e.target.value })}
-            placeholder="안내 내용 (선택)" />
-          <AttachmentPicker attachments={docForm.attachments}
-            onChange={(attachments) => setDocForm({ ...docForm, attachments })} />
-          {formError && <p className="error">{formError}</p>}
-          <button type="submit" className="btn btn-primary">공문 안내 등록</button>
-        </form>
-      )}
-
       <div className="events-body">
         {eventMode === 'week' ? (
           <div className="week-list">
             <div className="week-grid week-head" aria-hidden="true">
-              <span>요일</span>
-              <span>행사명</span>
-              <span>할일</span>
-              <span>공문 안내</span>
+              <span>요일</span><span>행사명</span><span>할일</span><span>공문 안내</span>
             </div>
             {weekRows.map((date) => {
               const dow = DAY_NAMES[week.indexOf(date)];
@@ -793,26 +676,23 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
               return (
                 <div key={date} className={`week-grid week-row${date === today ? ' today' : ''}`}>
                   <div className="week-date">
-                    <div className="date-chip">
-                      <span>{dow}</span>
-                      <strong>{Number(date.slice(8, 10))}</strong>
-                    </div>
+                    <div className="date-chip"><span>{dow}</span><strong>{Number(date.slice(8, 10))}</strong></div>
                     {date === today && <span className="today-tag">오늘</span>}
                   </div>
                   <div className={`week-cell cell-events${dayEvents.length === 0 ? ' is-empty' : ''}`} data-label="행사명">
                     {dayEvents.length === 0
                       ? <span className="cell-empty">행사 없음</span>
-                      : dayEvents.map(renderEvent)}
+                      : dayEvents.map((item) => (
+                        <div key={`event-${item.id}`} className="cell-item cell-event">
+                          <strong title={item.title}>{item.title}</strong>
+                        </div>
+                      ))}
                   </div>
                   <div className={`week-cell cell-tasks${dayTasks.length === 0 ? ' is-empty' : ''}`} data-label="할일">
-                    {dayTasks.length === 0
-                      ? <span className="cell-empty">—</span>
-                      : dayTasks.map(renderTask)}
+                    {dayTasks.length === 0 ? <span className="cell-empty">—</span> : dayTasks.map(renderTask)}
                   </div>
                   <div className={`week-cell cell-documents${dayDocuments.length === 0 ? ' is-empty' : ''}`} data-label="공문 안내">
-                    {dayDocuments.length === 0
-                      ? <span className="cell-empty">—</span>
-                      : dayDocuments.map(renderDocument)}
+                    {dayDocuments.length === 0 ? <span className="cell-empty">—</span> : dayDocuments.map(renderDocument)}
                   </div>
                 </div>
               );
@@ -823,13 +703,13 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
                 {overdueItems.map((item) => (
                   <div key={`${item.kind}-overdue-${item.id}`} className="overdue-row">
                     <span className="overdue-date">{formatKoreanDate(item.dueDate)}</span>
-                    <div className="overdue-item">{renderOverdueItem(item)}</div>
+                    <div className="overdue-item">{item.kind === 'task' ? renderTask(item) : renderDocument(item)}</div>
                   </div>
                 ))}
               </div>
             )}
-            {view === 'teacher' && (
-              <p className="hint">제출 체크가 있는 할일은 내 학급 칩을 눌러 제출 완료를 표시해 주세요.</p>
+            {settings.useClassCheck && (
+              <p className="hint">제출 체크는 학급 칩을 눌러 표시해 주세요.</p>
             )}
           </div>
         ) : (
@@ -847,16 +727,12 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
                       <div
                         key={`${item.kind}-${item.id}`}
                         className={`month-event month-${item.kind}${item.kind === 'document' && deadlineInfo(item.dueDate, today).state === 'past' ? ' past' : ''}`}
-                        title={item.kind === 'event'
-                          ? `${item.time ? `${item.time} ` : ''}${item.title}`
-                          : `${item.kind === 'task' ? '할일' : '공문 마감'} · ${item.title}`}
+                        title={item.kind === 'event' ? item.title : `${item.kind === 'task' ? '할일' : '공문 마감'} · ${item.title}`}
                       >
                         {item.kind === 'task' ? '할일 · ' : item.kind === 'document' ? '공문 · ' : ''}{item.title}
                       </div>
                     ))}
-                    {dayItems.length > 4 && (
-                      <div className="month-more">외 {dayItems.length - 4}건</div>
-                    )}
+                    {dayItems.length > 4 && <div className="month-more">외 {dayItems.length - 4}건</div>}
                   </div>
                 );
               })}
@@ -870,18 +746,14 @@ function EventsPanel({ data, actions, canEdit, view, myClass, today, mode, onAdd
 }
 
 /* ---------- 출장현황 ---------- */
-function TripsPanel({ data, actions, canEdit, today }) {
-  const [formOpen, setFormOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', reason: '', place: '', time: '', date: today });
+function TripsPanel({ data, actions, openModal, today }) {
   const trips = [...data.trips]
     .filter((t) => t.date >= today)
     .sort((a, b) => `${a.date}${a.time || ''}`.localeCompare(`${b.date}${b.time || ''}`));
-
   return (
     <Panel
-      title="출장현황"
-      badge={`오늘 ${trips.filter((t) => t.date === today).length}명`}
-      action={canEdit && <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="출장 추가" />}
+      title="출장현황" badge={`오늘 ${trips.filter((t) => t.date === today).length}명`}
+      action={<button type="button" className="btn btn-small" onClick={() => openModal('trips')}>출장 추가</button>}
     >
       {trips.map((t) => (
         <div key={t.id} className="row-item">
@@ -890,60 +762,35 @@ function TripsPanel({ data, actions, canEdit, today }) {
             <span>{t.reason}{t.place ? ` · ${t.place}` : ''}</span>
           </div>
           <span className="row-side">{t.date === today ? '오늘' : formatKoreanDate(t.date)}{t.time ? ` ${t.time}` : ''}</span>
-          {canEdit && (
+          <span className="head-actions">
+            <button type="button" className="btn btn-mini" onClick={() => openModal('trips', t)}>수정</button>
             <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('trips', t.id)}>삭제</button>
-          )}
+          </span>
         </div>
       ))}
       {trips.length === 0 && <p className="empty">예정된 출장이 없어요.</p>}
-      {formOpen && canEdit && (
-        <form
-          className="inline-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await actions.addItem('trips', { ...form });
-            setForm({ name: '', reason: '', place: '', time: '', date: today });
-            setFormOpen(false);
-          }}
-        >
-          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="이름" required />
-          <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} placeholder="사유" required />
-          <input value={form.place} onChange={(e) => setForm({ ...form, place: e.target.value })} placeholder="장소" />
-          <input value={form.time} onChange={(e) => setForm({ ...form, time: e.target.value })} placeholder="시간 예: 13:00~17:00" />
-          <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
-          <button type="submit" className="btn btn-primary">출장 등록</button>
-        </form>
-      )}
     </Panel>
   );
 }
 
 /* ---------- 특별실 예약 ---------- */
-function RoomsPanel({ data, actions, canEdit, today }) {
+function RoomsPanel({ data, actions, openModal, settings, today }) {
   const [date, setDate] = useState(today);
-  const [formOpen, setFormOpen] = useState(false);
-  const [error, setError] = useState('');
-  const [form, setForm] = useState({ room: ROOMS[0], start: '10:00', end: '11:00', classLabel: '1학년', purpose: '' });
-
+  const rooms = settings.rooms?.length ? settings.rooms : ROOMS;
   const dayReservations = data.reservations
     .filter((r) => r.date === date)
     .sort((a, b) => `${a.room}${a.start}`.localeCompare(`${b.room}${b.start}`));
-
-  const overlaps = (candidate) => data.reservations.some((r) =>
-    r.room === candidate.room && r.date === candidate.date &&
-    candidate.start < r.end && r.start < candidate.end);
-
   return (
     <Panel
       title="특별실 예약현황판"
       action={(
         <span className="head-actions">
           <input type="date" className="date-input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="예약 날짜" />
-          <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="예약하기" />
+          <button type="button" className="btn btn-small" onClick={() => openModal('reservations', null, { date })}>예약하기</button>
         </span>
       )}
     >
-      {ROOMS.map((room) => {
+      {rooms.map((room) => {
         const list = dayReservations.filter((r) => r.room === room);
         return (
           <div key={room} className="room-row">
@@ -952,70 +799,37 @@ function RoomsPanel({ data, actions, canEdit, today }) {
               {list.length === 0 && <span className="room-free">예약 없음</span>}
               {list.map((r) => (
                 <span key={r.id} className="slot">
-                  {r.start}~{r.end} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
-                  {canEdit && (
-                    <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => actions.deleteItem('reservations', r.id)}>×</button>
-                  )}
+                  <button type="button" className="slot-main" title="예약 수정" onClick={() => openModal('reservations', r)}>
+                    {r.start}~{r.end} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
+                  </button>
+                  <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => actions.deleteItem('reservations', r.id)}>×</button>
                 </span>
               ))}
             </div>
           </div>
         );
       })}
-      {formOpen && (
-        <form
-          className="inline-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const candidate = { ...form, date };
-            if (candidate.start >= candidate.end) { setError('끝 시간이 시작 시간보다 빨라요.'); return; }
-            if (overlaps(candidate)) { setError('같은 시간에 이미 예약이 있어요. 다른 시간을 골라 주세요.'); return; }
-            setError('');
-            await actions.addItem('reservations', candidate);
-            setFormOpen(false);
-          }}
-        >
-          <select value={form.room} onChange={(e) => setForm({ ...form, room: e.target.value })}>
-            {ROOMS.map((r) => <option key={r} value={r}>{r}</option>)}
-          </select>
-          <span className="time-range">
-            <input type="time" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} required />
-            ~
-            <input type="time" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} required />
-          </span>
-          <select value={form.classLabel} onChange={(e) => setForm({ ...form, classLabel: e.target.value })}>
-            {CLASSES.map((c) => <option key={c.id} value={c.label}>{c.label}</option>)}
-            <option value="업무지원팀">업무지원팀</option>
-          </select>
-          <input value={form.purpose} onChange={(e) => setForm({ ...form, purpose: e.target.value })} placeholder="용도 (선택)" />
-          {error && <p className="error">{error}</p>}
-          <button type="submit" className="btn btn-primary">{formatKoreanDate(date)} 예약 등록</button>
-        </form>
-      )}
     </Panel>
   );
 }
 
 /* ---------- 회의록 ---------- */
-function MeetingsPanel({ data, actions, canEdit, today }) {
-  const [formOpen, setFormOpen] = useState(false);
-  const [form, setForm] = useState({ title: '', agenda: '', decision: '', date: today });
+function MeetingsPanel({ data, actions, openModal }) {
   const meetings = [...data.meetings].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-
   return (
     <Panel
-      title="회의록"
-      badge="안건 · 결정"
-      action={canEdit && <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="회의 추가" />}
+      title="회의록" badge="안건 · 결정"
+      action={<button type="button" className="btn btn-small" onClick={() => openModal('meetings')}>회의 추가</button>}
     >
       {meetings.map((m) => (
         <article key={m.id} className="meeting">
           <div className="meeting-head">
             <strong>{m.title}</strong>
             <span className="row-side">{formatKoreanDate(m.date)}{m.done ? '' : ' · 예정'}</span>
-            {canEdit && (
+            <span className="head-actions">
+              <button type="button" className="btn btn-mini" onClick={() => openModal('meetings', m)}>수정</button>
               <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('meetings', m.id)}>삭제</button>
-            )}
+            </span>
           </div>
           {m.agenda && <p><span className="label">안건</span> {m.agenda}</p>}
           {m.decision
@@ -1024,47 +838,18 @@ function MeetingsPanel({ data, actions, canEdit, today }) {
         </article>
       ))}
       {meetings.length === 0 && <p className="empty">등록된 회의가 없어요.</p>}
-      {formOpen && canEdit && (
-        <form
-          className="inline-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await actions.addItem('meetings', { ...form, done: Boolean(form.decision.trim()) });
-            setForm({ title: '', agenda: '', decision: '', date: today });
-            setFormOpen(false);
-          }}
-        >
-          <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="회의 이름" required />
-          <input value={form.agenda} onChange={(e) => setForm({ ...form, agenda: e.target.value })} placeholder="안건" />
-          <input value={form.decision} onChange={(e) => setForm({ ...form, decision: e.target.value })} placeholder="결정 사항 (회의 후 입력 가능)" />
-          <input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required />
-          <button type="submit" className="btn btn-primary">회의 등록</button>
-        </form>
-      )}
     </Panel>
   );
 }
 
-/* ---------- 하단: 공유드라이브 폴더 (4개) ---------- */
-function DrivePanel({ data, actions, canEdit, mode }) {
-  const [formOpen, setFormOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', url: '' });
-  const [editing, setEditing] = useState(null); // {id, name, url}
-  const [formError, setFormError] = useState('');
-
+/* ---------- 하단: 공유드라이브 폴더 4개 (편집은 설정에서) ---------- */
+function DrivePanel({ data, mode }) {
   const folders = [...(data.driveFolders || [])]
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
       || (a.name || '').localeCompare(b.name || ''))
     .slice(0, 4);
-
-  const validUrl = (url) => /^https?:\/\/.+/.test(url.trim());
-
   return (
-    <Panel
-      className="panel-drive" title="공유드라이브 자료"
-      badge={mode === 'demo' ? '폴더 예시' : '폴더 바로가기'}
-      action={canEdit && <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="폴더 추가" />}
-    >
+    <Panel className="panel-drive" title="공유드라이브 자료" badge={mode === 'demo' ? '폴더 예시' : '폴더 바로가기'}>
       <div className="folder-grid">
         {folders.map((f) => (
           <div key={f.id} className="folder-card">
@@ -1073,72 +858,202 @@ function DrivePanel({ data, actions, canEdit, mode }) {
               <span className="folder-name">{f.name}</span>
               <span className="folder-open">폴더 열기 ↗</span>
             </a>
-            {canEdit && (
-              <span className="head-actions folder-actions">
-                <button type="button" className="btn btn-mini"
-                  onClick={() => setEditing({ id: f.id, name: f.name, url: f.url })}>수정</button>
-                <button type="button" className="btn btn-mini"
-                  onClick={() => actions.deleteItem('driveFolders', f.id)}>삭제</button>
-              </span>
-            )}
-            {editing?.id === f.id && (
-              <form
-                className="inline-form"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!editing.name.trim() || !validUrl(editing.url)) {
-                    setFormError('폴더 이름과 http(s)로 시작하는 링크를 입력해 주세요.');
-                    return;
-                  }
-                  setFormError('');
-                  // manual: Apps Script 동기화가 관리자 수정값을 덮어쓰지 않게 표시
-                  await actions.updateItem('driveFolders', f.id, {
-                    name: editing.name.trim(), url: editing.url.trim(), manual: 'true',
-                  });
-                  setEditing(null);
-                }}
-              >
-                <input value={editing.name} required placeholder="폴더 이름"
-                  onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-                <input value={editing.url} required placeholder="드라이브 폴더 링크"
-                  onChange={(e) => setEditing({ ...editing, url: e.target.value })} />
-                {formError && <p className="error">{formError}</p>}
-                <span className="head-actions">
-                  <button type="submit" className="btn btn-primary">수정 저장</button>
-                  <button type="button" className="btn" onClick={() => setEditing(null)}>취소</button>
-                </span>
-              </form>
-            )}
           </div>
         ))}
       </div>
-      {folders.length === 0 && <p className="empty">등록된 공유드라이브 폴더가 없어요.</p>}
-      {formOpen && canEdit && (
-        <form
-          className="inline-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!form.name.trim() || !validUrl(form.url)) {
-              setFormError('폴더 이름과 http(s)로 시작하는 링크를 입력해 주세요.');
-              return;
-            }
-            setFormError('');
-            await actions.addItem('driveFolders', {
-              name: form.name.trim(), url: form.url.trim(),
-              order: String((data.driveFolders || []).length + 1), manual: 'true',
-            });
-            setForm({ name: '', url: '' }); setFormOpen(false);
-          }}
-        >
-          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })}
-            placeholder="폴더 이름 (예: 업무자료)" required />
-          <input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })}
-            placeholder="드라이브 폴더 링크" required />
-          {formError && <p className="error">{formError}</p>}
-          <button type="submit" className="btn btn-primary">폴더 등록</button>
-        </form>
-      )}
+      {folders.length === 0 && <p className="empty">등록된 공유드라이브 폴더가 없어요. 관리자 설정에서 폴더를 추가해 주세요.</p>}
       <p className="hint">자주 쓰는 공유드라이브 폴더 4개를 보여줘요. 카드를 누르면 해당 폴더가 열립니다.</p>
     </Panel>
+  );
+}
+
+/* ---------- 설정 (관리자만) ---------- */
+function SettingsModal({ data, actions, mode, onClose }) {
+  const s = data.settings || {};
+  const [draft, setDraft] = useState(() => ({
+    schoolName: s.schoolName || SCHOOL_NAME,
+    defaultEventView: s.defaultEventView || 'week',
+    useClassCheck: Boolean(s.useClassCheck),
+    classes: (s.classes?.length ? s.classes : CLASSES).map((c) => ({ ...c })),
+    rooms: [...(s.rooms?.length ? s.rooms : ROOMS)],
+    reservationUnitMinutes: s.reservationUnitMinutes || 30,
+    admins: (s.admins || []).map((a) => ({ ...a })),
+  }));
+  const [folders, setFolders] = useState(() => [...(data.driveFolders || [])]
+    .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
+    .map((f) => ({ id: f.id, name: f.name, url: f.url })));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
+
+  const move = (list, index, dir) => {
+    const next = [...list];
+    const target = index + dir;
+    if (target < 0 || target >= next.length) return list;
+    [next[index], next[target]] = [next[target], next[index]];
+    return next;
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    const classes = draft.classes.filter((c) => c.label.trim());
+    const rooms = draft.rooms.map((r) => r.trim()).filter(Boolean);
+    const admins = draft.admins.filter((a) => a.email.trim() || a.name.trim())
+      .map((a) => ({ name: a.name.trim(), email: a.email.trim() }));
+    const cleanFolders = folders.filter((f) => f.name.trim() || f.url.trim());
+    if (!draft.schoolName.trim()) { setError('학교 이름을 입력해 주세요.'); return; }
+    if (draft.useClassCheck && classes.length === 0) { setError('학급을 하나 이상 입력해 주세요.'); return; }
+    if (rooms.length === 0) { setError('특별실을 하나 이상 입력해 주세요.'); return; }
+    if (cleanFolders.some((f) => !f.name.trim() || !/^https?:\/\/.+/.test(f.url.trim()))) {
+      setError('폴더 이름과 http(s)로 시작하는 링크를 입력해 주세요.'); return;
+    }
+    setError(''); setSaving(true);
+    try {
+      await actions.saveSettings({
+        schoolName: draft.schoolName.trim(),
+        defaultEventView: draft.defaultEventView,
+        useClassCheck: draft.useClassCheck,
+        classes, rooms,
+        reservationUnitMinutes: Number(draft.reservationUnitMinutes),
+        admins,
+        adminEmails: admins.map((a) => a.email).filter(Boolean),
+      });
+      // 폴더: 삭제된 것 지우고, 기존 수정, 새 폴더 추가 (manual 표시로 동기화가 덮지 않음)
+      const keepIds = new Set(cleanFolders.map((f) => f.id).filter(Boolean));
+      for (const old of data.driveFolders || []) {
+        if (!keepIds.has(old.id)) await actions.deleteItem('driveFolders', old.id);
+      }
+      for (const [index, f] of cleanFolders.entries()) {
+        const payload = { name: f.name.trim(), url: f.url.trim(), order: String(index + 1), manual: 'true' };
+        if (f.id) await actions.updateItem('driveFolders', f.id, payload);
+        else await actions.addItem('driveFolders', payload);
+      }
+      onClose();
+    } catch (err) {
+      setError(`저장 실패: ${err.message}`);
+      setSaving(false);
+    }
+  };
+
+  const listRow = (key, input, onRemove, onUp, onDown) => (
+    <div className="settings-row" key={key}>
+      {input}
+      <button type="button" className="btn btn-mini" aria-label="위로" onClick={onUp}>↑</button>
+      <button type="button" className="btn btn-mini" aria-label="아래로" onClick={onDown}>↓</button>
+      <button type="button" className="btn btn-mini" onClick={onRemove}>삭제</button>
+    </div>
+  );
+
+  return (
+    <Modal title="설정" onClose={onClose} wide>
+      <form className="modal-form settings-form" onSubmit={save}>
+        <fieldset>
+          <legend>학교 이름 · 표시</legend>
+          <label className="field-label">상단 제목
+            <input value={draft.schoolName} onChange={(e) => set({ schoolName: e.target.value })} placeholder="예: ○○초등학교 온라인교무실" />
+          </label>
+          <label className="field-label">학교 행사 기본 보기
+            <select value={draft.defaultEventView} onChange={(e) => set({ defaultEventView: e.target.value })}>
+              <option value="week">주중행사</option>
+              <option value="month">월중행사</option>
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>학급 설정</legend>
+          <label className="check-toggle">
+            <input type="checkbox" checked={draft.useClassCheck}
+              onChange={(e) => set({ useClassCheck: e.target.checked })} />
+            학급별 제출 체크 사용
+            <span className="check-toggle-note">켜면 할일마다 학급별 제출 칩이 보여요. 학급이 많으면 꺼 두는 편이 보기 좋아요</span>
+          </label>
+          {draft.useClassCheck && (<>
+            {draft.classes.map((c, i) => listRow(c.id,
+              <input value={c.label} aria-label="학급 이름"
+                onChange={(e) => set({ classes: draft.classes.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />,
+              () => set({ classes: draft.classes.filter((_, j) => j !== i) }),
+              () => set({ classes: move(draft.classes, i, -1) }),
+              () => set({ classes: move(draft.classes, i, 1) })))}
+            <button type="button" className="btn btn-small settings-add"
+              onClick={() => set({ classes: [...draft.classes, { id: `c${Date.now()}`, label: '' }] })}>학급 추가</button>
+          </>)}
+        </fieldset>
+
+        <fieldset>
+          <legend>특별실 설정</legend>
+          {draft.rooms.map((room, i) => listRow(`room-${i}`,
+            <input value={room} aria-label="특별실 이름"
+              onChange={(e) => set({ rooms: draft.rooms.map((x, j) => (j === i ? e.target.value : x)) })} />,
+            () => set({ rooms: draft.rooms.filter((_, j) => j !== i) }),
+            () => set({ rooms: move(draft.rooms, i, -1) }),
+            () => set({ rooms: move(draft.rooms, i, 1) })))}
+          <button type="button" className="btn btn-small settings-add"
+            onClick={() => set({ rooms: [...draft.rooms, ''] })}>특별실 추가</button>
+          <label className="field-label">예약 시간 단위
+            <select value={draft.reservationUnitMinutes}
+              onChange={(e) => set({ reservationUnitMinutes: Number(e.target.value) })}>
+              <option value={30}>30분 단위</option>
+              <option value={60}>1시간 단위</option>
+            </select>
+          </label>
+          <p className="hint">특별실 이름을 바꾸면 이미 잡힌 예약은 옛 이름으로 남아요. 예약이 없는 시점에 바꾸는 게 좋아요.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>공유드라이브 폴더</legend>
+          {folders.map((f, i) => listRow(f.id || `new-${i}`,
+            <span className="settings-folder-inputs">
+              <input value={f.name} placeholder="폴더 이름" aria-label="폴더 이름"
+                onChange={(e) => setFolders(folders.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <input value={f.url} placeholder="드라이브 폴더 링크" aria-label="폴더 링크"
+                onChange={(e) => setFolders(folders.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} />
+            </span>,
+            () => setFolders(folders.filter((_, j) => j !== i)),
+            () => setFolders(move(folders, i, -1)),
+            () => setFolders(move(folders, i, 1))))}
+          <button type="button" className="btn btn-small settings-add"
+            onClick={() => setFolders([...folders, { id: null, name: '', url: '' }])}>폴더 추가</button>
+          <p className="hint">하단에는 앞의 4개 폴더가 보여요. 여기서 고친 폴더는 자동 동기화가 덮어쓰지 않아요.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>관리자 명단</legend>
+          <p className="hint settings-note">
+            이 명단은 설정 메뉴에 들어갈 수 있는 사람만 정해요.
+            할일·안내·공문·공지·예약은 교직원 누구나 입력하고 수정할 수 있어요.
+          </p>
+          {draft.admins.map((a, i) => (
+            <div className="settings-row" key={`admin-${i}`}>
+              <span className="settings-folder-inputs">
+                <input value={a.name} placeholder="이름" aria-label="관리자 이름"
+                  onChange={(e) => set({ admins: draft.admins.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+                <input value={a.email} placeholder="학교 계정 이메일" aria-label="관리자 이메일"
+                  onChange={(e) => set({ admins: draft.admins.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)) })} />
+              </span>
+              <button type="button" className="btn btn-mini"
+                onClick={() => set({ admins: draft.admins.filter((_, j) => j !== i) })}>삭제</button>
+            </div>
+          ))}
+          <button type="button" className="btn btn-small settings-add"
+            onClick={() => set({ admins: [...draft.admins, { name: '', email: '' }] })}>관리자 추가</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>동기화 상태</legend>
+          <p className="settings-sync">
+            {mode === 'demo'
+              ? '데모 모드예요. 실연동에서는 웍스 행사와 드라이브 폴더를 마지막으로 불러온 시각이 여기에 표시돼요.'
+              : `마지막 동기화: ${data.lastSync || '기록 없음'} (웍스 행사명 · 공유드라이브 폴더)`}
+          </p>
+        </fieldset>
+
+        {error && <p className="error">{error}</p>}
+        <div className="modal-actions">
+          <button type="button" className="btn" onClick={onClose}>취소</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? '저장 중…' : '설정 저장'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }

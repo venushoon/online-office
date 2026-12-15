@@ -3,14 +3,15 @@
 6~12학급 소규모 학교에서 업무지원팀과 선생님들이 한눈에 보는 대시보드예요.
 
 - 왼쪽 이달의 공지(한 달 공지사항)
-- 오른쪽 학교 행사: 네이버웍스 캘린더 주중(기본)/월중행사 불러오기 전용,
-  날짜별로 직접 입력한 할일·공문 안내를 행사와 함께 표시
-  (할일 학급별 제출 체크는 작성 시 토글 옵션, 공문은 마감일·대상·첨부,
-  마감 지난 공문은 흐려져 아래로, 오늘·내일 마감은 강조)
+- 오른쪽 학교 행사: 네이버웍스 캘린더 주중(기본)/월중행사, 행사명만 불러오기 전용
+  (시간·장소는 저장·표시하지 않음), 요일 | 행사명 | 할일 | 공문 안내 열 구조
+  (공문은 마감일·첨부, 마감 지난 공문은 흐려져 아래로, 오늘·내일 마감은 강조)
+- 추가·수정 입력은 모달로 하고, 상단 설정 메뉴(관리자만)에서 학급별 제출 체크
+  사용 여부(기본 꺼짐)·학급 목록·특별실·폴더·학교 이름·관리자 명단·동기화 상태를 관리
 - 사진·파일·링크 첨부 (이달 공지·할일·공문 안내)
 - 교직원 출장현황, 특별실 예약현황판, 회의록 안건·결정
 - 하단 공유드라이브 폴더 4개 바로가기 (업무자료·학급운영·행사사진·양식모음 등)
-- 담임교사/업무지원팀 보기 전환
+- 교직원 누구나 할일·안내·공문 입력 가능, 설정 메뉴만 관리자 접근
 
 ## 구조
 
@@ -69,9 +70,9 @@ Firebase 콘솔 → Firestore → 규칙 탭에 이 저장소의 `firestore.rule
 붙여 넣고 게시하세요.
 
 - 허용 명단(`members`)에 있는 학교 계정만 읽을 수 있어요.
-- 업무지원팀(admin/support)은 입력·수정·삭제, 선생님(teacher)은
-  제출 체크와 특별실 예약 추가만 할 수 있어요.
-- 행사·자료 목록은 화면에서 쓸 수 없고 Apps Script 동기화만 써요.
+- 구성원 전원이 할일·안내·공문·공지·출장·회의록·예약을 입력·수정·삭제할 수 있어요.
+- 설정(`settings`)과 관리자 명단, 폴더 이름·링크는 관리자만 바꿀 수 있어요.
+- 행사 목록은 화면에서 쓸 수 없고 Apps Script 동기화만 써요.
 
 ### 4. 허용 명단 등록
 Firestore → 데이터 → 컬렉션 시작: `members`
@@ -79,12 +80,13 @@ Firestore → 데이터 → 컬렉션 시작: `members`
 
 | 필드 | 값 예시 |
 | --- | --- |
-| `role` | `admin` / `support` / `teacher` 중 하나 |
+| `role` | `admin`(설정 접근 가능) / `member` 중 하나 |
 | `name` | `김교사` |
-| `classId` | 담임 학급: `kinder`(유치원), `g1`~`g6`. 업무지원팀은 비워도 돼요 |
+| `classId` | 담임 학급 ID(학급별 제출 체크를 켰을 때 내 학급 표시용). 비워도 돼요 |
 
 처음에는 본인 계정을 `admin`으로 등록해 로그인되는지 확인한 뒤 나머지를 추가하세요.
-교무실 TV에 띄울 때는 표시 전용 계정을 `teacher`로 등록해 로그인해 두는 방식을 권해요.
+관리자 추가는 대시보드 설정의 관리자 명단에서도 할 수 있어요.
+교무실 TV에 띄울 때는 표시 전용 계정을 `member`로 등록해 로그인해 두는 방식을 권해요.
 
 ### 5. Apps Script 동기화 추가
 기존 아침 불러오기 스크립트에 동기화 코드를 추가하세요.
@@ -144,19 +146,20 @@ jobs:
 
 | 컬렉션 | 내용 | 쓰는 쪽 |
 | --- | --- | --- |
-| `events` | 날짜별 행사 `{date, title, time, place}` | Apps Script |
-| `notices` | 이달의 공지(한 달 공지사항) `{date, title, body, pinned, attachments[]}` | 업무지원팀 |
-| `tasks` | 날짜별 할일 `{title, dueDate, useSubmissionCheck, targetClasses[], submissions{학급: bool}, attachments[]}` — 제출 체크 칩은 `useSubmissionCheck`가 켜진 할일에만 표시 | 업무지원팀, 제출 체크는 담임 |
-| `documents` | 공문 안내 `{title, dueDate(마감일), target, body, attachments[]}` — 마감 지난 공문은 흐려져 아래로, 오늘·내일 마감은 강조 | 업무지원팀 |
-| `trips` | 출장 `{date, name, reason, place, time}` | 업무지원팀 |
+| `events` | 날짜별 행사 `{date, title}` — 행사명만 저장 | Apps Script |
+| `notices` | 이달의 공지(한 달 공지사항) `{date, title, body, pinned, attachments[]}` | 구성원 전원 |
+| `tasks` | 날짜별 할일 `{title, dueDate, submissions{학급: bool}, attachments[]}` — 제출 체크 칩은 설정에서 학급별 제출 체크를 켰을 때만 표시 | 구성원 전원 |
+| `documents` | 공문 안내 `{title, dueDate(마감일), body, attachments[]}` — 마감 지난 공문은 흐려져 아래로, 오늘·내일 마감은 강조 | 구성원 전원 |
+| `trips` | 출장 `{date, name, reason, place, time}` | 구성원 전원 |
 | `reservations` | 특별실 예약 `{room, date, start, end, classLabel, purpose}` | 구성원 누구나 추가 |
-| `meetings` | 회의록 `{date, title, agenda, decision, done}` | 업무지원팀 |
-| `driveFolders` | 공유드라이브 폴더 4개 `{name, url, order, manual}` | Apps Script가 상위 폴더 동기화, 이름·링크는 업무지원팀이 화면에서 수정 가능(수정한 폴더는 `manual` 표시로 동기화가 덮지 않음) |
+| `meetings` | 회의록 `{date, title, agenda, decision, done}` | 구성원 전원 |
+| `driveFolders` | 공유드라이브 폴더 4개 `{name, url, order, manual}` | Apps Script가 상위 폴더 동기화, 이름·링크는 관리자가 설정에서 수정 가능(수정한 폴더는 `manual` 표시로 동기화가 덮지 않음) |
 | `members` | 허용 명단 `{role, name, classId}` (문서 ID=이메일) | admin |
+| `settings/app` | 학교 이름·기본 보기·학급별 제출 체크 사용 여부·학급 목록·특별실 목록·예약 시간 단위·관리자 명단 `{schoolName, defaultEventView, useClassCheck, classes[], rooms[], reservationUnitMinutes, admins[], adminEmails[]}` | admin(설정 화면) |
 | `meta/sync` | 마지막 동기화 시각 `{lastSyncAt}` | Apps Script |
 
-학급 ID: `kinder`(유치원), `g1`~`g6`. 특별실 목록은 `src/lib/seed.js`의
-`ROOMS`에서 학교에 맞게 바꾸세요.
+학급 목록과 특별실 목록은 관리자 설정 화면에서 바꿀 수 있어요.
+학급별 제출 체크는 설정에서 켰을 때만 학급 목록 편집과 제출 칩이 보여요(기본 꺼짐).
 
 ## 첨부파일·사진
 
@@ -176,7 +179,7 @@ Blaze(결제계정)가 필요해서 쓰지 않고, 첨부를 Firestore 문서 �
 
 - **예약 중복**: 화면에서 시간 겹침을 검사해 막지만, 두 사람이 같은 순간에
   예약하면 둘 다 저장될 수 있어요(Firestore 규칙만으로는 겹침을 막을 수 없음).
-  겹친 예약이 보이면 업무지원팀이 하나를 삭제해 주세요.
+  겹친 예약이 보이면 하나를 삭제해 주세요.
 - **행사 반영 지연**: 웍스 일정 변경은 다음 Apps Script 실행 때 반영돼요.
 - **시트 병행**: 처음에는 기존 시트와 함께 돌리고, 확인되면 시트를 백업으로만
   남기거나 정리하세요. 시트 공유 범위는 학교 도메인으로 제한하는 게 좋아요.

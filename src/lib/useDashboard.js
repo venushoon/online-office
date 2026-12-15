@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { isFirebaseConfigured, loadFirebase } from './firebase.js';
-import { makeSeed } from './seed.js';
+import { makeSeed, DEFAULT_SETTINGS } from './seed.js';
 import { uid } from './date.js';
 
 const STORAGE_KEY = 'online-office-demo-v1';
@@ -14,6 +14,11 @@ function loadDemo() {
       // 공문 안내(documents) 추가 전 데모 데이터 보정
       if (!Array.isArray(parsed.documents)) parsed.documents = [];
       if (!Array.isArray(parsed.driveFolders)) parsed.driveFolders = makeSeed().driveFolders;
+      parsed.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(parsed.settings || {}) };
+      // 행사 제목만 표시, 공문 대상·할일별 제출 토글 제거 보정
+      (parsed.events || []).forEach((e) => { delete e.time; delete e.place; });
+      (parsed.documents || []).forEach((d) => { delete d.target; });
+      (parsed.tasks || []).forEach((t) => { delete t.useSubmissionCheck; });
       delete parsed.driveFiles;
       return parsed;
     }
@@ -25,7 +30,7 @@ function loadDemo() {
  * 데모 모드: 예시 데이터 + localStorage 유지
  * 실연동 모드: Google 로그인 + Firestore 실시간 구독
  * 반환: { mode, user, member, data, actions, authError }
- * member: { role: 'admin'|'support'|'teacher', classId, name } (데모에서는 null, 보기 전환으로 대체)
+ * member: { role: 'admin'|'member', classId, name } — admin은 설정 접근만, 편집은 전 구성원 가능
  */
 export function useDashboard() {
   const mode = isFirebaseConfigured ? 'firebase' : 'demo';
@@ -77,7 +82,7 @@ export function useDashboard() {
           }
         }, (e) => setAuthError(`명단 확인 실패: ${e.message}`)));
 
-        const next = { lastSync: '' };
+        const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS) };
         COLLECTIONS.forEach((name) => {
           next[name] = [];
           unsubs.push(onSnapshot(collection(db, name), (snap) => {
@@ -86,6 +91,11 @@ export function useDashboard() {
             setData({ ...next });
           }, (e) => setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`)));
         });
+        unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
+          if (cancelled) return;
+          next.settings = { ...structuredClone(DEFAULT_SETTINGS), ...(snap.exists() ? snap.data() : {}) };
+          setData({ ...next });
+        }, () => { /* 설정 문서가 아직 없을 수 있음 */ }));
         unsubs.push(onSnapshot(doc(db, 'meta', 'sync'), (snap) => {
           if (cancelled) return;
           next.lastSync = snap.exists() ? (snap.data().lastSyncAt || '') : '';
@@ -158,6 +168,15 @@ export function useDashboard() {
       } else {
         await fsWrite(async ({ doc, deleteDoc }, db) => {
           await deleteDoc(doc(db, collectionName, id));
+        });
+      }
+    },
+    async saveSettings(patch) {
+      if (mode === 'demo') {
+        mutateDemo((d) => { d.settings = { ...d.settings, ...patch }; return d; });
+      } else {
+        await fsWrite(async ({ doc, setDoc }, db) => {
+          await setDoc(doc(db, 'settings', 'app'), patch, { merge: true });
         });
       }
     },
