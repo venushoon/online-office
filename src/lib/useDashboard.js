@@ -4,12 +4,19 @@ import { makeSeed } from './seed.js';
 import { uid } from './date.js';
 
 const STORAGE_KEY = 'online-office-demo-v1';
-const COLLECTIONS = ['events', 'notices', 'tasks', 'trips', 'reservations', 'meetings', 'driveFiles'];
+const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reservations', 'meetings', 'driveFolders'];
 
 function loadDemo() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      // 공문 안내(documents) 추가 전 데모 데이터 보정
+      if (!Array.isArray(parsed.documents)) parsed.documents = [];
+      if (!Array.isArray(parsed.driveFolders)) parsed.driveFolders = makeSeed().driveFolders;
+      delete parsed.driveFiles;
+      return parsed;
+    }
   } catch { /* 무시하고 새로 만듦 */ }
   return makeSeed();
 }

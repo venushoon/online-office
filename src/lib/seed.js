@@ -35,29 +35,58 @@ export function makeSeed() {
     { id: uid(), date: addDays(today, 18), title: '겨울방학식', time: '10:00', place: '체육관' },
   ];
 
+  // 왼쪽: 한 달 동안 계속 보는 공지
   const notices = [
     {
-      id: uid(), date: today, title: '겨울방학 계획서 제출 안내',
-      body: '학년별 계획서를 금요일까지 공유드라이브에 올려 주세요.', pinned: true,
+      id: uid(), date: today, title: '겨울방학 운영 안내',
+      body: '방학 중 돌봄교실은 2개 반으로 운영하고, 교무실은 도서관으로 임시 이동합니다.', pinned: true,
       attachments: [{ id: uid(), kind: 'link', name: '공유드라이브 업무자료 폴더(예시)', url: 'https://drive.google.com/', size: 0 }],
     },
     { id: uid(), date: today, title: '급식실 공사 안내', body: '다음 주 월요일부터 3일간 급식실 공사로 도시락 급식을 합니다.', pinned: false },
-    { id: uid(), date: today, title: '교실 난방 점검', body: '오늘 오후 학년별로 난방 상태를 확인해 업무지원팀에 알려 주세요.', pinned: false },
+    { id: uid(), date: today, title: '교실 난방 점검', body: '이번 달 동안 학년별로 난방 상태를 확인해 업무지원팀에 알려 주세요.', pinned: false },
   ];
 
   const allClasses = CLASSES.map((c) => c.id);
+  // 오른쪽 날짜 행에 행사와 함께 표시되는 할일 (제출 체크는 옵션)
   const tasks = [
     {
-      id: uid(), title: '겨울방학 계획서 제출', dueDate: fri, targetClasses: allClasses,
+      id: uid(), title: '겨울방학 계획서 제출', dueDate: fri, useSubmissionCheck: true,
+      targetClasses: allClasses,
       submissions: { kinder: true, g1: true, g2: true, g3: false, g4: true, g5: false, g6: false },
     },
     {
-      id: uid(), title: '생활기록부 점검표 제출', dueDate: today, targetClasses: allClasses,
+      id: uid(), title: '생활기록부 점검표 제출', dueDate: today, useSubmissionCheck: true,
+      targetClasses: allClasses,
       submissions: { kinder: true, g1: false, g2: true, g3: true, g4: false, g5: true, g6: true },
     },
     {
-      id: uid(), title: '교실 비품 신청', dueDate: addDays(today, 3), targetClasses: ['g1', 'g2', 'g3', 'g4', 'g5', 'g6'],
-      submissions: { g1: false, g2: false, g3: true, g4: false, g5: false, g6: false },
+      id: uid(), title: '교실 비품 신청서 확인', dueDate: wed, useSubmissionCheck: false,
+      targetClasses: allClasses, submissions: {},
+    },
+    {
+      id: uid(), title: '학년별 방학 과제 안내문 발송', dueDate: addDays(today, 3), useSubmissionCheck: false,
+      targetClasses: allClasses, submissions: {},
+    },
+  ];
+
+  // 공문 안내: 마감일 기준으로 날짜 행에 표시, 지난 마감은 흐리게 아래로
+  const documents = [
+    {
+      id: uid(), title: '겨울방학 돌봄교실 운영 계획 제출', dueDate: today,
+      target: '담임교사', body: '학년별 신청 현황을 붙임 양식에 작성해 제출해 주세요.',
+      attachments: [{ id: uid(), kind: 'link', name: '붙임 양식(공유드라이브 예시)', url: 'https://drive.google.com/', size: 0 }],
+    },
+    {
+      id: uid(), title: '학교폭력 실태조사 결과 보고', dueDate: addDays(today, 1),
+      target: '전 교직원', body: '조사 결과를 업무지원팀으로 회신해 주세요.',
+    },
+    {
+      id: uid(), title: '새 학년 교과서 신청', dueDate: addDays(today, 6),
+      target: '학년부장', body: '학년별 필요 수량을 확인해 신청해 주세요.',
+    },
+    {
+      id: uid(), title: '11월 급식 운영 보고', dueDate: addDays(today, -8),
+      target: '업무지원팀', body: '제출이 끝난 공문 예시예요. 마감일이 지나면 이렇게 흐려져 아래로 내려갑니다.',
     },
   ];
 
@@ -89,17 +118,16 @@ export function makeSeed() {
     },
   ];
 
-  const driveFiles = [
-    { id: uid(), name: '겨울방학 계획서 양식.hwpx', folder: '업무자료', modifiedAt: `${today} 08:12`, url: '#' },
-    { id: uid(), name: '12월 월중행사표.pdf', folder: '월중행사', modifiedAt: `${addDays(today, -1)} 16:40`, url: '#' },
-    { id: uid(), name: '교직원 회의록(12월).docx', folder: '회의록', modifiedAt: `${addDays(today, -2)} 17:05`, url: '#' },
-    { id: uid(), name: '특별실 사용 안내.hwpx', folder: '업무자료', modifiedAt: `${addDays(today, -5)} 09:30`, url: '#' },
-    { id: uid(), name: '겨울방학 돌봄교실 운영 계획.hwpx', folder: '돌봄교실', modifiedAt: `${addDays(today, -1)} 11:20`, url: '#' },
-    { id: uid(), name: '급식실 공사 기간 안내문.pdf', folder: '가정통신문', modifiedAt: `${today} 09:05`, url: '#' },
+  // 하단: 공유드라이브 폴더 4개 (예시 링크)
+  const driveFolders = [
+    { id: uid(), name: '업무자료', url: 'https://drive.google.com/', order: '1' },
+    { id: uid(), name: '학급운영', url: 'https://drive.google.com/', order: '2' },
+    { id: uid(), name: '행사사진', url: 'https://drive.google.com/', order: '3' },
+    { id: uid(), name: '양식모음', url: 'https://drive.google.com/', order: '4' },
   ];
 
   return {
-    events, notices, tasks, trips, reservations, meetings, driveFiles,
+    events, notices, tasks, documents, trips, reservations, meetings, driveFolders,
     lastSync: `${today} 07:00`,
   };
 }

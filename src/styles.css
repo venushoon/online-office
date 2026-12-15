@@ -363,3 +363,84 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .lightbox figcaption { display: flex; gap: 14px; align-items: center; color: #eef3ee; font-size: 14px; flex-wrap: wrap; }
 .lightbox figcaption span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .lightbox figcaption a { color: #bcd0c4; }
+
+/* ---------- 이달의 공지 · 날짜별 할일/공문 ---------- */
+.panel-intro { margin: 0 0 10px; }
+.check-toggle {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.check-toggle input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.check-toggle-note { color: var(--muted); font-size: 12px; font-weight: 400; }
+.field-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.event-add-form { margin: 0 0 12px; }
+
+.day-item {
+  border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  border-radius: 8px; padding: 8px 12px; background: #fff;
+}
+.day-item.day-document { border-left-color: #7a5aa6; }
+.day-item.day-document.urgent { border-color: var(--today); border-left-color: var(--today); background: var(--today-bg); }
+.day-item.past { opacity: 0.55; }
+.day-item-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.day-item-head strong { font-size: 16px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.day-item-head .head-actions { margin-left: auto; }
+.day-item-meta { color: var(--muted); font-size: 13px; flex: none; }
+.day-item-body { margin: 4px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.kind-tag {
+  flex: none; font-size: 12px; font-weight: 700; border-radius: 4px; padding: 1px 7px;
+}
+.tag-task { background: #e3efe8; color: var(--accent); }
+.tag-document { background: #ece5f5; color: #5d4390; }
+.deadline-tag {
+  flex: none; font-size: 12px; font-weight: 700; border-radius: 999px;
+  padding: 1px 9px; background: var(--chip-bg); color: var(--muted);
+}
+.deadline-tag.urgent { background: var(--today); color: #fff; }
+.deadline-tag.past { background: var(--chip-bg); color: var(--muted); }
+.day-item .chips { margin-top: 8px; }
+.day-item .inline-form { margin-top: 8px; }
+
+.overdue-box { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.overdue-title { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.overdue-row { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 8px; }
+.overdue-date { flex: none; width: 92px; color: var(--muted); font-size: 13px; padding-top: 10px; }
+.overdue-item { flex: 1; min-width: 0; }
+
+.month-event.month-task { background: #e3efe8; color: var(--accent); font-weight: 600; }
+.month-event.month-document { background: #ece5f5; color: #5d4390; font-weight: 600; }
+.month-event.month-document.past { opacity: 0.55; }
+.month-cell.today .month-event.month-task { background: #e3efe8; }
+.month-cell.today .month-event.month-document { background: #ece5f5; }
+
+@media (max-width: 900px) {
+  .overdue-date { width: 76px; }
+  .day-item-head strong { font-size: 15px; }
+}
+
+/* ---------- 하단 공유드라이브 폴더 카드 ---------- */
+.folder-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.folder-card {
+  border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; background: #fff;
+}
+.folder-card:hover { border-color: var(--accent); }
+.folder-link {
+  display: flex; flex-direction: column; gap: 4px; text-decoration: none; color: var(--ink);
+  min-width: 0;
+}
+.folder-icon { font-size: 26px; line-height: 1; }
+.folder-name { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.folder-open { color: var(--accent); font-size: 13px; font-weight: 600; }
+.folder-actions { align-self: flex-end; }
+.folder-card .inline-form { margin-top: 4px; }
+@media (max-width: 900px) {
+  .folder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .folder-grid { grid-template-columns: minmax(0, 1fr); }
+}

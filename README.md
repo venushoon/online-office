@@ -2,10 +2,14 @@
 
 6~12학급 소규모 학교에서 업무지원팀과 선생님들이 한눈에 보는 대시보드예요.
 
-- 오늘 할일·전달사항과 학급별(유치원~6학년) 제출 체크 (사진·파일·링크 첨부 가능)
-- 네이버웍스 캘린더 주중/월중행사 (불러오기 전용)
+- 왼쪽 이달의 공지(한 달 공지사항)
+- 오른쪽 학교 행사: 네이버웍스 캘린더 주중(기본)/월중행사 불러오기 전용,
+  날짜별로 직접 입력한 할일·공문 안내를 행사와 함께 표시
+  (할일 학급별 제출 체크는 작성 시 토글 옵션, 공문은 마감일·대상·첨부,
+  마감 지난 공문은 흐려져 아래로, 오늘·내일 마감은 강조)
+- 사진·파일·링크 첨부 (이달 공지·할일·공문 안내)
 - 교직원 출장현황, 특별실 예약현황판, 회의록 안건·결정
-- 구글 공유드라이브 최근 자료 목록
+- 하단 공유드라이브 폴더 4개 바로가기 (업무자료·학급운영·행사사진·양식모음 등)
 - 담임교사/업무지원팀 보기 전환
 
 ## 구조
@@ -13,7 +17,7 @@
 ```
 네이버웍스 캘린더 ──▶ Apps Script(학교 계정, 아침 자동 실행) ──▶ Firestore ──▶ 대시보드
 공유드라이브 폴더 ──▶          (동기화 코드: apps-script/)        ▲
-할일·출장·예약·회의록 입력 ────────────────────────────────────────┘
+공지·할일·공문·출장·예약·회의록 입력 ────────────────────────────────────────┘
 ```
 
 - 화면: React(Vite), 호스팅: GitHub Pages
@@ -141,12 +145,13 @@ jobs:
 | 컬렉션 | 내용 | 쓰는 쪽 |
 | --- | --- | --- |
 | `events` | 날짜별 행사 `{date, title, time, place}` | Apps Script |
-| `notices` | 전달사항 `{date, title, body, pinned, attachments[]}` | 업무지원팀 |
-| `tasks` | 할일·제출 `{title, dueDate, targetClasses[], submissions{학급: bool}, attachments[]}` | 업무지원팀, 제출 체크는 담임 |
+| `notices` | 이달의 공지(한 달 공지사항) `{date, title, body, pinned, attachments[]}` | 업무지원팀 |
+| `tasks` | 날짜별 할일 `{title, dueDate, useSubmissionCheck, targetClasses[], submissions{학급: bool}, attachments[]}` — 제출 체크 칩은 `useSubmissionCheck`가 켜진 할일에만 표시 | 업무지원팀, 제출 체크는 담임 |
+| `documents` | 공문 안내 `{title, dueDate(마감일), target, body, attachments[]}` — 마감 지난 공문은 흐려져 아래로, 오늘·내일 마감은 강조 | 업무지원팀 |
 | `trips` | 출장 `{date, name, reason, place, time}` | 업무지원팀 |
 | `reservations` | 특별실 예약 `{room, date, start, end, classLabel, purpose}` | 구성원 누구나 추가 |
 | `meetings` | 회의록 `{date, title, agenda, decision, done}` | 업무지원팀 |
-| `driveFiles` | 자료 목록 `{name, folder, modifiedAt, url}` | Apps Script |
+| `driveFolders` | 공유드라이브 폴더 4개 `{name, url, order, manual}` | Apps Script가 상위 폴더 동기화, 이름·링크는 업무지원팀이 화면에서 수정 가능(수정한 폴더는 `manual` 표시로 동기화가 덮지 않음) |
 | `members` | 허용 명단 `{role, name, classId}` (문서 ID=이메일) | admin |
 | `meta/sync` | 마지막 동기화 시각 `{lastSyncAt}` | Apps Script |
 
@@ -155,7 +160,7 @@ jobs:
 
 ## 첨부파일·사진
 
-할일과 전달사항에 사진·파일·링크를 첨부할 수 있어요. Firebase Storage는
+이달의 공지, 할일, 공문 안내에 사진·파일·링크를 첨부할 수 있어요. Firebase Storage는
 Blaze(결제계정)가 필요해서 쓰지 않고, 첨부를 Firestore 문서 안에 직접 저장해요.
 
 - **사진**: 최대 3장. 올릴 때 브라우저에서 긴 변 1600px 이하로 줄이고

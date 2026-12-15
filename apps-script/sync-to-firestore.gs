@@ -3,12 +3,13 @@
  *
  * 기존 아침 불러오기 Apps Script 프로젝트에 이 파일을 추가하세요.
  * - 웍스 일정 → Firestore events 컬렉션
- * - 공유드라이브 최근 파일 → Firestore driveFiles 컬렉션
+ * - 공유드라이브 상위 폴더 목록(4개) → Firestore driveFolders 컬렉션
+ *   (대시보드에서 관리자가 이름·링크를 고친 폴더는 manual 표시가 붙어 동기화가 덮지 않습니다)
  * - 마지막 동기화 시각 → Firestore meta/sync
  *
  * 준비 (자세한 순서는 apps-script/README.md):
  * 1. 스크립트 속성(Script Properties)에 FIREBASE_PROJECT_ID 등록
- *    (선택) DRIVE_FOLDER_ID: 자료 목록을 읽을 공유드라이브 폴더 ID
+ *    (선택) DRIVE_FOLDER_ID: 상위 폴더 목록을 읽을 공유드라이브 폴더 ID
  * 2. appsscript.json에 oauthScopes 추가 (datastore, drive.readonly)
  * 3. 아래 fetchWorksEvents_()를 기존 웍스 불러오기 코드와 연결
  * 4. installSyncTriggers()를 한 번 실행해 시간 트리거 설치
@@ -44,7 +45,7 @@ function syncAllToDashboard(e) {
   }
   var events = fetchWorksEvents_();
   syncEventsToFirestore(events);
-  syncDriveFilesToFirestore();
+  syncDriveFoldersToFirestore();
   writeSyncMeta_();
 }
 
@@ -77,33 +78,52 @@ function syncEventsToFirestore(events) {
   });
 }
 
-function syncDriveFilesToFirestore() {
+function syncDriveFoldersToFirestore() {
   var folderId = PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID');
   if (!folderId) return; // 폴더를 정하지 않았으면 건너뜀
 
-  var folder = DriveApp.getFolderById(folderId);
-  var files = [];
-  var it = folder.getFiles();
+  // 공유드라이브 상위 폴더 중 앞의 4개만 대시보드에 표시
+  var parent = DriveApp.getFolderById(folderId);
+  var folders = [];
+  var it = parent.getFolders();
   while (it.hasNext()) {
     var f = it.next();
-    files.push({
-      id: f.getId(),
-      name: f.getName(),
-      folder: folder.getName(),
-      modifiedAt: Utilities.formatDate(f.getLastUpdated(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'),
-      url: f.getUrl(),
-    });
+    folders.push({ id: f.getId(), name: f.getName(), url: f.getUrl() });
   }
-  files.sort(function (a, b) { return b.modifiedAt.localeCompare(a.modifiedAt); });
-  files = files.slice(0, 20);
+  folders.sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
+  folders = folders.slice(0, 4);
+
+  // 관리자가 대시보드에서 고친 폴더(manual='true')는 이름·링크·순서를 유지
+  var existing = {};
+  firestoreListIds_('driveFolders').forEach(function (doc) { existing[doc.id] = doc.fields; });
 
   var keepIds = {};
-  files.forEach(function (file) {
-    keepIds[file.id] = true;
-    firestorePatch_('driveFiles/' + file.id, file);
+  folders.forEach(function (folder, index) {
+    keepIds[folder.id] = true;
+    var prev = existing[folder.id];
+    if (prev && prev.manual === 'true') {
+      firestorePatch_('driveFolders/' + folder.id, {
+        name: prev.name || folder.name,
+        url: prev.url || folder.url,
+        order: prev.order || String(index + 1),
+        manual: 'true',
+        source: 'apps-script',
+      });
+    } else {
+      firestorePatch_('driveFolders/' + folder.id, {
+        name: folder.name,
+        url: folder.url,
+        order: String(index + 1),
+        manual: '',
+        source: 'apps-script',
+      });
+    }
   });
-  firestoreListIds_('driveFiles').forEach(function (doc) {
-    if (!keepIds[doc.id]) firestoreDelete_('driveFiles/' + doc.id);
+  // 동기화 대상에서 빠진 폴더는 삭제하되, 관리자가 직접 추가한 폴더(manual)는 남김
+  Object.keys(existing).forEach(function (id) {
+    if (!keepIds[id] && existing[id].manual !== 'true') {
+      firestoreDelete_('driveFolders/' + id);
+    }
   });
 }
 

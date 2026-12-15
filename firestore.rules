@@ -3,8 +3,9 @@ rules_version = '2';
 // 온라인교무실 Firestore 규칙
 // - 허용 명단: members/{이메일} 문서에 role(admin|support|teacher), classId, name
 // - admin/support: 입력·수정·삭제 가능
-// - teacher: 제출 체크(tasks.submissions)와 특별실 예약 추가만 가능
-// - events, driveFiles, meta: 클라이언트 쓰기 금지 (Apps Script 동기화만 씀)
+// - teacher: 제출 체크(tasks.submissions, useSubmissionCheck가 켜진 할일)와 특별실 예약 추가만 가능
+// - events, meta: 클라이언트 쓰기 금지 (Apps Script 동기화만 씀)
+// - driveFolders: Apps Script가 상위 폴더를 동기화하고, staff가 이름·링크를 고칠 수 있음(manual 표시 시 동기화가 덮지 않음)
 //   Apps Script는 프로젝트 소유자 권한(OAuth 토큰)으로 REST 호출하므로 이 규칙을 거치지 않습니다.
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -67,14 +68,21 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // 행사·자료·동기화 상태: 읽기만 (Apps Script가 씀)
+    // 행사·동기화 상태: 읽기만 (Apps Script가 씀)
     match /events/{id} {
       allow read: if isMember();
       allow write: if false;
     }
-    match /driveFiles/{id} {
+    match /driveFolders/{id} {
       allow read: if isMember();
-      allow write: if false;
+      allow create, update: if isStaff()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 100
+        && request.resource.data.url is string
+        && request.resource.data.url.size() <= 2000
+        && request.resource.data.url.matches('https?://.+');
+      allow delete: if isStaff();
     }
     match /meta/{id} {
       allow read: if isMember();
@@ -91,12 +99,18 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submissions']));
     }
 
-    // 전달사항·출장·회의록: staff만 쓰기
+    // 이달의 공지·공문 안내: staff만 쓰기 (첨부 검증 포함)
     match /notices/{id} {
       allow read: if isMember();
       allow create, update: if isStaff() && validAttachments(request.resource.data);
       allow delete: if isStaff();
     }
+    match /documents/{id} {
+      allow read: if isMember();
+      allow create, update: if isStaff() && validAttachments(request.resource.data);
+      allow delete: if isStaff();
+    }
+    // 출장·회의록: staff만 쓰기
     match /trips/{id} {
       allow read: if isMember();
       allow write: if isStaff();
