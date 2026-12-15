@@ -13,9 +13,9 @@ import {
 
 const SCHOOL_NAME = import.meta.env.VITE_SCHOOL_NAME || '온라인교무실';
 
-function Panel({ title, badge, children, action }) {
+function Panel({ title, badge, children, action, className = '' }) {
   return (
-    <section className="panel">
+    <section className={`panel ${className}`}>
       <header className="panel-head">
         <h2>{title}</h2>
         {badge && <span className="panel-badge">{badge}</span>}
@@ -119,22 +119,20 @@ export default function App() {
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
       {storageError && <p className="error banner">{storageError}</p>}
 
-      <main className="grid">
-        <div className="col col-main">
+      <main className="board">
+        <div className="board-top">
           <TasksPanel
             data={data} actions={actions} canEdit={canEdit}
             view={effectiveView} myClass={effectiveClass} today={today}
           />
           <EventsPanel events={data.events} today={today} lastSync={data.lastSync} mode={mode} />
         </div>
-        <div className="col">
-          <TripsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
-          <RoomsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
-        </div>
-        <div className="col">
+        <div className="board-trio">
           <MeetingsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
-          <DrivePanel files={data.driveFiles} mode={mode} />
+          <RoomsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
+          <TripsPanel data={data} actions={actions} canEdit={canEdit} today={today} />
         </div>
+        <DrivePanel files={data.driveFiles} mode={mode} />
       </main>
 
       <footer className="footer">
@@ -363,8 +361,9 @@ function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
 
   return (
     <Panel
-      title="오늘 할일 · 전달사항"
-      badge="제출 체크"
+      className="panel-tasks"
+      title="중요 전달사항"
+      badge="오늘 할일 · 제출 체크"
       action={canEdit && (
         <span className="head-actions">
           <AddToggle open={noticeOpen} onClick={() => setNoticeOpen(!noticeOpen)} label="전달 추가" />
@@ -494,7 +493,7 @@ function TasksPanel({ data, actions, canEdit, view, myClass, today }) {
   );
 }
 
-/* ---------- 주중/월중행사 ---------- */
+/* ---------- 학교 행사 (주중 기본 · 월중 전환, 같은 큰 화면) ---------- */
 function EventsPanel({ events, today, lastSync, mode }) {
   const [eventMode, setEventMode] = useState('week');
   const byDate = useMemo(() => {
@@ -504,55 +503,75 @@ function EventsPanel({ events, today, lastSync, mode }) {
     return map;
   }, [events]);
 
+  // 주중: 월~금 항상, 토·일은 행사가 있을 때만
+  const week = weekDates(today);
+  const weekRows = week.filter((date, i) => i < 5 || (byDate[date] || []).length > 0);
+  const monthLabel = `${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`;
+
   return (
     <Panel
-      title="행사 일정"
-      badge={mode === 'demo' ? '웍스 캘린더 · 예시' : `웍스 캘린더 · 동기화 ${lastSync || '-'}`}
+      className="panel-events"
+      title="학교 행사"
+      badge={mode === 'demo' ? 'Naver Works · 예시' : `Naver Works · 동기화 ${lastSync || '-'}`}
       action={(
         <div className="view-switch small" role="tablist" aria-label="행사 보기">
-          <button type="button" className={eventMode === 'week' ? 'active' : ''} onClick={() => setEventMode('week')}>주중</button>
-          <button type="button" className={eventMode === 'month' ? 'active' : ''} onClick={() => setEventMode('month')}>월중</button>
+          <button type="button" role="tab" aria-selected={eventMode === 'week'} className={eventMode === 'week' ? 'active' : ''} onClick={() => setEventMode('week')}>주중행사</button>
+          <button type="button" role="tab" aria-selected={eventMode === 'month'} className={eventMode === 'month' ? 'active' : ''} onClick={() => setEventMode('month')}>월중행사</button>
         </div>
       )}
     >
-      {eventMode === 'week' ? (
-        <div className="week-grid">
-          {weekDates(today).map((date, i) => (
-            <div key={date} className={`week-day${date === today ? ' today' : ''}`}>
-              <div className="week-day-head">
-                <span>{DAY_NAMES[i]}</span>
-                <strong>{Number(date.slice(8, 10))}</strong>
-              </div>
-              {(byDate[date] || []).map((ev) => (
-                <div key={ev.id} className="event">
-                  {ev.time && <span className="event-time">{ev.time}</span>}
-                  <span>{ev.title}</span>
-                  {ev.place && <span className="event-place">{ev.place}</span>}
+      <div className="events-body">
+        {eventMode === 'week' ? (
+          <div className="week-list">
+            {weekRows.map((date) => {
+              const dow = DAY_NAMES[week.indexOf(date)];
+              const dayEvents = byDate[date] || [];
+              return (
+                <div key={date} className={`week-row${date === today ? ' today' : ''}`}>
+                  <div className="date-chip">
+                    <span>{dow}</span>
+                    <strong>{Number(date.slice(8, 10))}</strong>
+                  </div>
+                  <div className="week-events">
+                    {dayEvents.length === 0 && <p className="week-none">행사 없음</p>}
+                    {dayEvents.map((ev) => (
+                      <div key={ev.id} className="week-event">
+                        <strong>{ev.title}</strong>
+                        {(ev.time || ev.place) && (
+                          <span>{[ev.time, ev.place].filter(Boolean).join(' · ')}</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {date === today && <span className="today-tag">오늘</span>}
                 </div>
-              ))}
-              {!(byDate[date] || []).length && <div className="event-none">-</div>}
+              );
+            })}
+          </div>
+        ) : (
+          <div className="month-wrap">
+            <p className="month-label">{monthLabel}</p>
+            <div className="month-grid">
+              {DAY_NAMES.map((d) => <div key={d} className="month-dow">{d}</div>)}
+              {monthCells(today).map((date) => {
+                const inMonth = date.slice(0, 7) === today.slice(0, 7);
+                const dayEvents = byDate[date] || [];
+                return (
+                  <div key={date} className={`month-cell${date === today ? ' today' : ''}${inMonth ? '' : ' dim'}`}>
+                    <strong>{Number(date.slice(8, 10))}</strong>
+                    {dayEvents.slice(0, 3).map((ev) => (
+                      <div key={ev.id} className="month-event" title={`${ev.time ? `${ev.time} ` : ''}${ev.title}`}>{ev.title}</div>
+                    ))}
+                    {dayEvents.length > 3 && (
+                      <div className="month-more">외 {dayEvents.length - 3}건</div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          ))}
-        </div>
-      ) : (
-        <div className="month-grid">
-          {DAY_NAMES.map((d) => <div key={d} className="month-dow">{d}</div>)}
-          {monthCells(today).map((date) => {
-            const inMonth = date.slice(0, 7) === today.slice(0, 7);
-            return (
-              <div key={date} className={`month-cell${date === today ? ' today' : ''}${inMonth ? '' : ' dim'}`}>
-                <strong>{Number(date.slice(8, 10))}</strong>
-                {(byDate[date] || []).slice(0, 3).map((ev) => (
-                  <div key={ev.id} className="month-event" title={ev.title}>{ev.title}</div>
-                ))}
-                {(byDate[date] || []).length > 3 && (
-                  <div className="month-more">외 {(byDate[date]).length - 3}건</div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
     </Panel>
   );
 }
@@ -567,7 +586,8 @@ function TripsPanel({ data, actions, canEdit, today }) {
 
   return (
     <Panel
-      title="교직원 출장현황"
+      title="출장현황"
+      badge={`오늘 ${trips.filter((t) => t.date === today).length}명`}
       action={canEdit && <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="출장 추가" />}
     >
       {trips.map((t) => (
@@ -691,7 +711,8 @@ function MeetingsPanel({ data, actions, canEdit, today }) {
 
   return (
     <Panel
-      title="회의록 안건 · 결정"
+      title="회의록"
+      badge="안건 · 결정"
       action={canEdit && <AddToggle open={formOpen} onClick={() => setFormOpen(!formOpen)} label="회의 추가" />}
     >
       {meetings.map((m) => (
@@ -735,18 +756,20 @@ function MeetingsPanel({ data, actions, canEdit, today }) {
 function DrivePanel({ files, mode }) {
   const sorted = [...files].sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''));
   return (
-    <Panel title="공유드라이브 자료" badge={mode === 'demo' ? '예시 목록' : '최근 파일'}>
-      {sorted.map((f) => (
-        <div key={f.id} className="row-item">
-          <div className="row-main">
-            {f.url && f.url !== '#'
-              ? <a href={f.url} target="_blank" rel="noreferrer">{f.name}</a>
-              : <strong>{f.name}</strong>}
-            <span>{f.folder || '공유드라이브'}</span>
+    <Panel className="panel-drive" title="공유드라이브 자료" badge={mode === 'demo' ? '예시 목록' : '최근 파일'}>
+      <div className="drive-grid">
+        {sorted.map((f) => (
+          <div key={f.id} className="drive-item">
+            <div className="row-main">
+              {f.url && f.url !== '#'
+                ? <a href={f.url} target="_blank" rel="noreferrer">{f.name}</a>
+                : <strong>{f.name}</strong>}
+              <span>{f.folder || '공유드라이브'}</span>
+            </div>
+            <span className="row-side">{f.modifiedAt}</span>
           </div>
-          <span className="row-side">{f.modifiedAt}</span>
-        </div>
-      ))}
+        ))}
+      </div>
       {sorted.length === 0 && <p className="empty">동기화된 자료가 아직 없어요.</p>}
       <p className="hint">파일은 공유드라이브에 두고, 이 화면에서는 목록과 링크만 보여줘요.</p>
     </Panel>

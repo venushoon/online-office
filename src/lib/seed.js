@@ -28,6 +28,11 @@ export function makeSeed() {
     { id: uid(), date: fri, title: '나이스 마감', time: '17:00', place: '' },
     { id: uid(), date: addDays(today, 7), title: '학부모 공개수업', time: '10:00', place: '각 교실' },
     { id: uid(), date: addDays(today, 12), title: '학교운영위원회', time: '16:00', place: '회의실' },
+    { id: uid(), date: addDays(today, -3), title: '교육과정 협의회', time: '15:30', place: '교무실' },
+    { id: uid(), date: addDays(today, 4), title: '전교 학생다모임', time: '10:40', place: '체육관' },
+    { id: uid(), date: addDays(today, 9), title: '방과후학교 발표회', time: '14:00', place: '다목적실' },
+    { id: uid(), date: addDays(today, 15), title: '학교폭력예방교육', time: '09:00', place: '각 교실' },
+    { id: uid(), date: addDays(today, 18), title: '겨울방학식', time: '10:00', place: '체육관' },
   ];
 
   const notices = [
@@ -37,6 +42,7 @@ export function makeSeed() {
       attachments: [{ id: uid(), kind: 'link', name: '공유드라이브 업무자료 폴더(예시)', url: 'https://drive.google.com/', size: 0 }],
     },
     { id: uid(), date: today, title: '급식실 공사 안내', body: '다음 주 월요일부터 3일간 급식실 공사로 도시락 급식을 합니다.', pinned: false },
+    { id: uid(), date: today, title: '교실 난방 점검', body: '오늘 오후 학년별로 난방 상태를 확인해 업무지원팀에 알려 주세요.', pinned: false },
   ];
 
   const allClasses = CLASSES.map((c) => c.id);
@@ -77,6 +83,10 @@ export function makeSeed() {
       id: uid(), date: addDays(today, 5), title: '학년 부장 회의', agenda: '새 학년 교육과정 편성 협의',
       decision: '', done: false,
     },
+    {
+      id: uid(), date: addDays(today, -6), title: '업무지원팀 회의', agenda: '방학 중 공사 일정 공유',
+      decision: '공사 기간 교무실은 도서관으로 임시 이동', done: true,
+    },
   ];
 
   const driveFiles = [
@@ -84,6 +94,8 @@ export function makeSeed() {
     { id: uid(), name: '12월 월중행사표.pdf', folder: '월중행사', modifiedAt: `${addDays(today, -1)} 16:40`, url: '#' },
     { id: uid(), name: '교직원 회의록(12월).docx', folder: '회의록', modifiedAt: `${addDays(today, -2)} 17:05`, url: '#' },
     { id: uid(), name: '특별실 사용 안내.hwpx', folder: '업무자료', modifiedAt: `${addDays(today, -5)} 09:30`, url: '#' },
+    { id: uid(), name: '겨울방학 돌봄교실 운영 계획.hwpx', folder: '돌봄교실', modifiedAt: `${addDays(today, -1)} 11:20`, url: '#' },
+    { id: uid(), name: '급식실 공사 기간 안내문.pdf', folder: '가정통신문', modifiedAt: `${today} 09:05`, url: '#' },
   ];
 
   return {
