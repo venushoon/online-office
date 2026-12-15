@@ -262,12 +262,40 @@ function AttachmentPicker({ attachments, onChange }) {
    실연동에서는 Apps Script가 publicData/today 문서에 써 주고 화면은 읽기만 한다.
    API 키는 브라우저에 내려오지 않는다. */
 const AIR_GRADE_CLASS = { '좋음': 'good', '보통': 'normal', '나쁨': 'bad', '매우나쁨': 'very-bad' };
+const AIR_ITEMS = [
+  { key: 'pm10', label: '미세먼지', sub: 'PM10', unit: '㎍/㎥', cuts: [30, 80, 150] },
+  { key: 'pm25', label: '초미세먼지', sub: 'PM2.5', unit: '㎍/㎥', cuts: [15, 35, 75] },
+  { key: 'o3', label: '오존', sub: 'O₃', unit: 'ppb', cuts: [30, 90, 150] },
+  { key: 'no2', label: '이산화질소', sub: 'NO₂', unit: 'ppb', cuts: [30, 60, 200] },
+];
+function airGradeOf(value, cuts) {
+  if (value == null || Number.isNaN(Number(value))) return '';
+  const v = Number(value);
+  return v <= cuts[0] ? '좋음' : v <= cuts[1] ? '보통' : v <= cuts[2] ? '나쁨' : '매우나쁨';
+}
+// air.pm10이 숫자(옛 형식)여도, {value, grade} 객체여도 같은 모양으로 맞춘다
+function airItem(air, spec) {
+  const raw = air?.[spec.key];
+  const value = raw && typeof raw === 'object' ? raw.value : raw;
+  const grade = (raw && typeof raw === 'object' && raw.grade) || airGradeOf(value, spec.cuts);
+  return { ...spec, value: value ?? null, grade };
+}
 function weatherIcon(condition = '') {
-  if (condition.includes('눈')) return '🌨';
-  if (condition.includes('비') || condition.includes('소나기')) return '🌧';
-  if (condition.includes('흐림')) return '☁';
+  if (condition.includes('눈')) return '🌨️';
+  if (condition.includes('비') || condition.includes('소나기')) return '🌧️';
+  if (condition.includes('흐림')) return '☁️';
   if (condition.includes('구름')) return '⛅';
-  return '☀';
+  return '☀️';
+}
+function GradeDots({ grade }) {
+  const level = { '좋음': 1, '보통': 2, '나쁨': 3, '매우나쁨': 3 }[grade] || 0;
+  return (
+    <span className="grade-dots" aria-hidden="true">
+      {[1, 2, 3].map((n) => (
+        <span key={n} className={`grade-dot${n === level ? ` on ${AIR_GRADE_CLASS[grade] || ''}` : ''}`} />
+      ))}
+    </span>
+  );
 }
 function PublicDataBar({ publicData, settings, today }) {
   const [mealOpen, setMealOpen] = useState(false);
@@ -285,31 +313,60 @@ function PublicDataBar({ publicData, settings, today }) {
     return <div className="public-bar public-bar-empty">날씨·급식 불러오는 중</div>;
   }
   const menu = meal?.menu || [];
+  const region = cfg.regionName || air?.regionName || '';
+  const weatherStats = weather ? [
+    ['💧 습도', weather.humidity != null ? `${weather.humidity}%` : null],
+    ['💨 풍속', weather.windSpeed != null ? `${weather.windSpeed} m/s` : null],
+    ['🌡️ 체감', weather.feelsLike != null ? `${weather.feelsLike}°C` : null],
+    ['☀️ 자외선', weather.uvIndex != null ? String(weather.uvIndex) : null],
+  ].filter(([, v]) => v != null) : [];
   return (
-    <div className="public-bar" aria-label="오늘 날씨·대기질·급식">
+    <div className="public-cards" aria-label="오늘 날씨·대기질·급식">
       {showWeather && weather && (
-        <span className="public-item" title={weather.pop != null ? `강수확률 ${weather.pop}%` : undefined}>
-          <span aria-hidden="true">{weatherIcon(weather.condition)}</span>
-          <strong>{weather.temp != null ? `${weather.temp}°` : ''}</strong>
-          <span>{weather.condition}</span>
-          {(weather.minTemp != null || weather.maxTemp != null) && (
-            <span className="public-sub">{weather.minTemp ?? '-'}°/{weather.maxTemp ?? '-'}°</span>
+        <div className="mini-card weather-card"
+          title={[
+            weather.pop != null ? `강수확률 ${weather.pop}%` : '',
+            weather.minTemp != null || weather.maxTemp != null
+              ? `최저 ${weather.minTemp ?? '-'}° · 최고 ${weather.maxTemp ?? '-'}°` : '',
+          ].filter(Boolean).join(' · ') || undefined}>
+          <div className="weather-main">
+            {region && <span className="region-badge">📍 {region}</span>}
+            <span className="weather-temp-row">
+              <span className="weather-icon" aria-hidden="true">{weatherIcon(weather.condition)}</span>
+              <strong className="weather-temp">{weather.temp != null ? `${weather.temp}°C` : '-'}</strong>
+              <span className="weather-condition">{weather.condition}</span>
+            </span>
+          </div>
+          {weatherStats.length > 0 && (
+            <div className="weather-stats">
+              {weatherStats.map(([label, value]) => (
+                <span key={label} className="weather-stat">
+                  <span className="weather-stat-label">{label}</span>
+                  <strong>{value}</strong>
+                </span>
+              ))}
+            </div>
           )}
-        </span>
+        </div>
       )}
-      {showAir && air && (
-        <span className="public-item" title={`미세먼지 ${air.pm10 ?? '-'} · 초미세먼지 ${air.pm25 ?? '-'} ㎍/㎥`}>
-          <span className={`air-dot ${AIR_GRADE_CLASS[air.grade] || ''}`} aria-hidden="true" />
-          <span>대기질</span><strong>{air.grade || '-'}</strong>
-          {air.pm25 != null && <span className="public-sub">초미세 {air.pm25}</span>}
-        </span>
-      )}
+      {showAir && air && AIR_ITEMS.map((spec) => {
+        const item = airItem(air, spec);
+        return (
+          <div key={spec.key} className="mini-card air-card"
+            title={`${item.label}(${item.sub}) ${item.value ?? '-'} ${item.unit} · ${item.grade || '등급 없음'}`}>
+            <span className="air-label">{item.label}<span className="air-sub">({item.sub})</span></span>
+            <strong className="air-value">{item.value ?? '-'}<span className="air-unit"> {item.unit}</span></strong>
+            <GradeDots grade={item.grade} />
+            <span className={`air-grade ${AIR_GRADE_CLASS[item.grade] || ''}`}>{item.grade || '-'}</span>
+          </div>
+        );
+      })}
       {showMeal && menu.length > 0 && (
-        <span className="public-item public-meal-wrap">
-          <button type="button" className="public-meal-btn" aria-expanded={mealOpen}
+        <div className="mini-card meal-card">
+          <button type="button" className="meal-card-btn" aria-expanded={mealOpen}
             onClick={() => setMealOpen(!mealOpen)}>
-            🍚 오늘 급식 {menu.slice(0, 2).join(' · ')}{menu.length > 2 ? ' …' : ''}
-            <span aria-hidden="true">{mealOpen ? ' ▴' : ' ▾'}</span>
+            <span className="meal-label">🍚 오늘 급식<span aria-hidden="true">{mealOpen ? ' ▴' : ' ▾'}</span></span>
+            <span className="meal-menu">{menu.slice(0, 3).join(' · ')}{menu.length > 3 ? ' …' : ''}</span>
           </button>
           {mealOpen && (
             <span className="public-meal-pop" role="dialog" aria-label="오늘 급식 전체 메뉴">
@@ -317,7 +374,7 @@ function PublicDataBar({ publicData, settings, today }) {
               <span>{menu.join(' · ')}</span>
             </span>
           )}
-        </span>
+        </div>
       )}
     </div>
   );
@@ -1024,7 +1081,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     admins: (s.admins || []).map((a) => ({ ...a })),
     publicData: {
       showWeather: true, showAir: true, showMeal: true,
-      regionName: '', gridX: '', gridY: '', educationOfficeCode: '', schoolCode: '',
+      regionName: '', gridX: '', gridY: '', uvAreaNo: '', educationOfficeCode: '', schoolCode: '',
       ...(s.publicData || {}),
     },
   }));
@@ -1095,6 +1152,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
           gridY: String(draft.publicData.gridY).trim(),
           educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
           schoolCode: draft.publicData.schoolCode.trim(),
+          uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
         },
       });
       // 폴더: 삭제된 것 지우고, 기존 수정, 새 폴더 추가 (manual 표시로 동기화가 덮지 않음)
@@ -1266,6 +1324,10 @@ function SettingsModal({ data, actions, mode, onClose }) {
                 onChange={(e) => setPublic({ gridY: e.target.value })} />
             </label>
           </span>
+          <label className="field-label">자외선 지역 코드 (행정구역코드, 선택)
+            <input value={draft.publicData.uvAreaNo || ''} placeholder="예: 4420000000" inputMode="numeric"
+              onChange={(e) => setPublic({ uvAreaNo: e.target.value })} />
+          </label>
           <span className="settings-folder-inputs">
             <label className="field-label">시도교육청 코드 (나이스)
               <input value={draft.publicData.educationOfficeCode} placeholder="예: N10"
@@ -1294,7 +1356,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
             </ol>
             <p>
               키 발급: 기상청·에어코리아는 공공데이터포털(data.go.kr)에서
-              ‘기상청 단기예보 조회서비스’와 ‘한국환경공단 에어코리아 대기오염정보’를 신청하고,
+              ‘기상청 단기예보 조회서비스’, ‘기상청 생활기상지수 조회서비스(자외선)’와 ‘한국환경공단 에어코리아 대기오염정보’를 신청하고,
               급식은 나이스 교육정보 개방 포털(open.neis.go.kr)에서 인증키를 발급받아요.
               학교 코드와 시도교육청 코드는 나이스 포털의 학교 기본정보에서 확인할 수 있어요.
             </p>

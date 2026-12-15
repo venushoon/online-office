@@ -15,7 +15,7 @@
  *           NEIS_API_KEY(급식). 따로 쓰면 KMA_SERVICE_KEY / AIRKOREA_SERVICE_KEY.
  *           키는 스크립트 속성에만 두고 코드·대시보드 설정에 넣지 않습니다.
  *           지역·격자·학교 코드는 대시보드 설정(settings/app의 publicData)을 읽고,
- *           없으면 WEATHER_NX / WEATHER_NY / AIR_SIDO_NAME /
+ *           없으면 WEATHER_NX / WEATHER_NY / UV_AREA_NO / AIR_SIDO_NAME /
  *           NEIS_OFFICE_CODE / NEIS_SCHOOL_CODE 속성을 씁니다.
  * 2. appsscript.json에 oauthScopes 추가 (datastore, drive.readonly)
  * 3. 아래 fetchWorksEvents_()를 기존 웍스 불러오기 코드와 연결
@@ -300,8 +300,9 @@ function syncPublicDataToFirestore() {
   var nx = cfg.gridX || props.getProperty('WEATHER_NX');
   var ny = cfg.gridY || props.getProperty('WEATHER_NY');
   var kmaKey = props.getProperty('KMA_SERVICE_KEY') || dataGoKrKey;
+  var uvAreaNo = cfg.uvAreaNo || props.getProperty('UV_AREA_NO');
   if (cfg.showWeather !== false && kmaKey && nx && ny) {
-    try { result.weather = fetchKmaWeather_(kmaKey, nx, ny); }
+    try { result.weather = fetchKmaWeather_(kmaKey, nx, ny, uvAreaNo); }
     catch (err) { Logger.log('날씨 불러오기 실패: ' + err.message); }
   }
 
@@ -341,7 +342,7 @@ function kmaItems_(json) {
   return Array.isArray(item) ? item : [item];
 }
 
-function fetchKmaWeather_(serviceKey, nx, ny) {
+function fetchKmaWeather_(serviceKey, nx, ny, uvAreaNo) {
   var base = 'https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/';
   var key = encodeURIComponent(serviceKey);
   var now = new Date();
@@ -392,13 +393,58 @@ function fetchKmaWeather_(serviceKey, nx, ny) {
     : String(sky) === '4' ? '흐림'
     : String(sky) === '3' ? '구름많음'
     : '맑음';
-  return {
+  var temp = obs.T1H != null ? Number(obs.T1H) : tmp;
+  var humidity = obs.REH != null ? Math.round(Number(obs.REH)) : null;
+  var windSpeed = obs.WSD != null ? Math.round(Number(obs.WSD) * 10) / 10 : null;
+  var weather = {
     condition: condition,
-    temp: obs.T1H != null ? Math.round(Number(obs.T1H)) : tmp,
+    temp: temp != null ? Math.round(temp) : null,
     minTemp: tmn,
     maxTemp: tmx,
     pop: pop,
+    humidity: humidity,
+    windSpeed: windSpeed,
+    feelsLike: feelsLike_(temp, humidity, windSpeed),
+    uvIndex: null,
   };
+  // 자외선: 생활기상지수 (행정구역코드가 있을 때만, 실패해도 날씨 나머지는 유지)
+  if (uvAreaNo) {
+    try { weather.uvIndex = fetchUvIndex_(serviceKey, uvAreaNo, now); }
+    catch (err) { Logger.log('자외선 불러오기 실패: ' + err.message); }
+  }
+  return weather;
+}
+
+/** 체감온도: 겨울은 풍속냉각지수, 여름은 습도를 반영한 겉보기온도, 그 외는 기온 그대로 */
+function feelsLike_(temp, humidity, windSpeed) {
+  if (temp == null) return null;
+  var feels = temp;
+  if (temp <= 10 && windSpeed != null && windSpeed * 3.6 >= 4.8) {
+    var v = Math.pow(windSpeed * 3.6, 0.16); // 풍속 km/h
+    feels = 13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * v * temp;
+  } else if (temp >= 27 && humidity != null) {
+    var e = humidity / 100 * 6.105 * Math.exp(17.27 * temp / (237.7 + temp));
+    feels = temp + 0.33 * e - 0.70 * (windSpeed || 0) - 4.0;
+  }
+  return Math.round(feels);
+}
+
+/** 자외선지수: 기상청 생활기상지수 조회서비스 V4 (areaNo는 행정구역코드 10자리) */
+function fetchUvIndex_(serviceKey, areaNo, now) {
+  var json = fetchJson_(
+    'https://apis.data.go.kr/1360000/LivingWthrIdxServiceV4/getUVIdxV4' +
+    '?serviceKey=' + encodeURIComponent(serviceKey) +
+    '&pageNo=1&numOfRows=10&dataType=JSON' +
+    '&areaNo=' + encodeURIComponent(areaNo) +
+    '&time=' + Utilities.formatDate(now, 'Asia/Seoul', 'yyyyMMddHH'));
+  var items = kmaItems_(json);
+  if (!items.length) return null;
+  // h0(현재)~h24(24시간 뒤) 중 현재 이후 첫 값
+  for (var h = 0; h <= 24; h += 3) {
+    var v = items[0]['h' + h];
+    if (v !== '' && v != null) return Math.round(Number(v));
+  }
+  return null;
 }
 
 function fetchAirKorea_(serviceKey, sidoName) {
@@ -408,24 +454,37 @@ function fetchAirKorea_(serviceKey, sidoName) {
     '&returnType=json&numOfRows=200&pageNo=1&ver=1.3' +
     '&sidoName=' + encodeURIComponent(sidoName));
   var items = (json.response && json.response.body && json.response.body.items) || [];
-  var pm10 = [], pm25 = [];
-  items.forEach(function (it) {
-    if (it.pm10Value && it.pm10Value !== '-') pm10.push(Number(it.pm10Value));
-    if (it.pm25Value && it.pm25Value !== '-') pm25.push(Number(it.pm25Value));
-  });
-  var avg = function (arr) {
-    return arr.length ? Math.round(arr.reduce(function (a, b) { return a + b; }, 0) / arr.length) : null;
+  // 항목별 평균: 미세먼지·초미세먼지는 ㎍/㎥, 오존·이산화질소는 ppm으로 와서 ppb로 환산
+  var collect = function (field, scale) {
+    var values = [];
+    items.forEach(function (it) {
+      var v = it[field];
+      if (v && v !== '-') values.push(Number(v) * scale);
+    });
+    return values.length
+      ? Math.round(values.reduce(function (a, b) { return a + b; }, 0) / values.length)
+      : null;
   };
-  var pm10Avg = avg(pm10), pm25Avg = avg(pm25);
   var gradeOf = function (value, cuts) {
     if (value == null) return 0;
     return value <= cuts[0] ? 1 : value <= cuts[1] ? 2 : value <= cuts[2] ? 3 : 4;
   };
-  var level = Math.max(gradeOf(pm10Avg, [30, 80, 150]), gradeOf(pm25Avg, [15, 35, 75]));
+  var itemOf = function (value, cuts) {
+    return { value: value, grade: ['', '좋음', '보통', '나쁨', '매우나쁨'][gradeOf(value, cuts)] || '' };
+  };
+  var pm10 = itemOf(collect('pm10Value', 1), [30, 80, 150]);
+  var pm25 = itemOf(collect('pm25Value', 1), [15, 35, 75]);
+  var o3 = itemOf(collect('o3Value', 1000), [30, 90, 150]);
+  var no2 = itemOf(collect('no2Value', 1000), [30, 60, 200]);
+  var level = Math.max(
+    gradeOf(pm10.value, [30, 80, 150]), gradeOf(pm25.value, [15, 35, 75]),
+    gradeOf(o3.value, [30, 90, 150]), gradeOf(no2.value, [30, 60, 200]));
   return {
     grade: ['', '좋음', '보통', '나쁨', '매우나쁨'][level] || '',
-    pm10: pm10Avg,
-    pm25: pm25Avg,
+    pm10: pm10,
+    pm25: pm25,
+    o3: o3,
+    no2: no2,
     regionName: sidoName,
   };
 }

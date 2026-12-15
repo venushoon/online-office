@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS = {
     regionName: '충청남도', // 에어코리아 시도명(예시)
     gridX: '', // 기상청 격자 X (비우면 Apps Script 스크립트 속성 WEATHER_NX 사용)
     gridY: '', // 기상청 격자 Y (비우면 WEATHER_NY)
+    uvAreaNo: '', // 자외선 생활기상지수 행정구역코드 (비우면 UV_AREA_NO, 없으면 자외선 생략)
     educationOfficeCode: '', // 나이스 시도교육청 코드 (예: N10)
     schoolCode: '', // 나이스 학교 코드
   },
@@ -157,8 +158,17 @@ export function makeSeed() {
   // 상단 공공데이터 예시 (실연동에서는 Apps Script가 publicData/today 문서에 써 줌)
   const publicData = {
     date: today,
-    weather: { condition: '맑음', temp: 3, minTemp: -2, maxTemp: 7, pop: 10 },
-    air: { grade: '보통', pm10: 42, pm25: 21, regionName: '충청남도' },
+    weather: {
+      condition: '흐림', temp: 7, minTemp: 2, maxTemp: 11, pop: 20,
+      humidity: 75, windSpeed: 3.6, feelsLike: 2, uvIndex: 0,
+    },
+    air: {
+      grade: '보통', regionName: '충청남도',
+      pm10: { value: 7, grade: '좋음' },
+      pm25: { value: 1, grade: '좋음' },
+      o3: { value: 33, grade: '보통' },
+      no2: { value: 5, grade: '좋음' },
+    },
     meal: {
       menu: ['현미밥', '된장국', '닭갈비', '시금치나물', '깍두기', '우유'],
       calories: '612.4 Kcal',

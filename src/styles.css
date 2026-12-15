@@ -568,27 +568,70 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .settings-period-inputs input:first-child { flex-basis: 100%; }
 }
 
-/* ---------- 상단 공공데이터 ---------- */
-.public-bar {
-  display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center;
-  color: #d7e5db; font-size: 14px; min-width: 0; flex: 1 1 auto;
+/* ---------- 상단 공공데이터 미니 카드 ---------- */
+.public-cards {
+  display: flex; gap: 8px; align-items: stretch;
+  flex: 1 1 auto; min-width: 0; justify-content: center;
 }
-.public-bar-empty { color: #93aa9c; font-size: 13px; }
-.public-item { display: inline-flex; gap: 6px; align-items: baseline; white-space: nowrap; }
-.public-item strong { color: #fff; }
-.public-sub { color: #a9c0b1; font-size: 12px; }
-.air-dot { width: 10px; height: 10px; border-radius: 50%; background: #9db3a5; align-self: center; flex: none; }
-.air-dot.good { background: #5db8e8; }
-.air-dot.normal { background: #7fc96b; }
-.air-dot.bad { background: #e8a33d; }
-.air-dot.very-bad { background: #e05a4e; }
-.public-meal-wrap { position: relative; min-width: 0; }
-.public-meal-btn {
+.public-bar-empty { color: #93aa9c; font-size: 13px; align-self: center; }
+.mini-card {
+  background: #fbfcfb; color: var(--ink);
+  border-radius: 16px; padding: 8px 12px;
+  box-shadow: 0 2px 8px rgba(10, 24, 18, 0.18);
+  display: flex; flex-direction: column; justify-content: center;
+  min-height: 86px; min-width: 0;
+}
+.weather-card { flex-direction: row; gap: 12px; align-items: center; padding: 8px 14px; }
+.weather-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.region-badge {
+  align-self: flex-start; background: #e3e6fb; color: #3b3fc4;
+  border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 700;
+  white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.weather-temp-row { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.weather-icon { font-size: 27px; line-height: 1; }
+.weather-temp { font-size: 27px; line-height: 1.05; color: #3b3fc4; letter-spacing: -0.02em; }
+.weather-condition { color: var(--muted); font-weight: 700; font-size: 14px; }
+.weather-stats {
+  display: grid; grid-template-columns: repeat(2, minmax(60px, auto)); gap: 5px;
+}
+.weather-stat {
+  background: #f1f4f6; border-radius: 10px; padding: 4px 9px;
+  display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap;
+}
+.weather-stat-label { color: var(--muted); font-size: 11px; font-weight: 600; }
+.weather-stat strong { font-size: 14px; }
+.air-card { align-items: center; text-align: center; gap: 2px; flex: 0 1 96px; }
+.air-label { color: var(--muted); font-size: 12px; font-weight: 700; line-height: 1.25; }
+.air-sub { display: block; font-weight: 600; }
+.air-value { font-size: 21px; line-height: 1.15; }
+.air-unit { font-size: 11px; color: var(--muted); font-weight: 600; }
+.grade-dots { display: inline-flex; gap: 6px; margin: 3px 0 1px; }
+.grade-dot {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: #e3e7ea; box-shadow: inset 0 1px 3px rgba(28, 36, 32, 0.18);
+}
+.grade-dot.on.good { background: #3fbf5f; box-shadow: 0 0 9px rgba(63, 191, 95, 0.75); }
+.grade-dot.on.normal { background: #f0b429; box-shadow: 0 0 9px rgba(240, 180, 41, 0.8); }
+.grade-dot.on.bad { background: #f2762e; box-shadow: 0 0 9px rgba(242, 118, 46, 0.8); }
+.grade-dot.on.very-bad { background: #e5484d; box-shadow: 0 0 9px rgba(229, 72, 77, 0.8); }
+.air-grade { font-weight: 800; font-size: 14px; color: var(--muted); }
+.air-grade.good { color: #2c9e4b; }
+.air-grade.normal { color: #c98a04; }
+.air-grade.bad { color: #dd5f14; }
+.air-grade.very-bad { color: #d92d20; }
+.meal-card { position: relative; flex: 0 1 200px; }
+.meal-card-btn {
   border: 0; background: transparent; color: inherit; cursor: pointer;
-  padding: 2px 0; font-size: inherit; white-space: nowrap;
-  max-width: 46vw; overflow: hidden; text-overflow: ellipsis;
+  padding: 0; text-align: left; display: flex; flex-direction: column; gap: 4px;
+  min-width: 0; height: 100%; justify-content: center;
 }
-.public-meal-btn:hover { color: #fff; text-decoration: underline; }
+.meal-label { font-weight: 800; font-size: 14px; white-space: nowrap; }
+.meal-menu {
+  color: var(--muted); font-size: 13px; line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .public-meal-pop {
   position: absolute; right: 0; top: calc(100% + 10px); z-index: 40;
   width: min(360px, 86vw); white-space: normal;
@@ -597,9 +640,19 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   box-shadow: 0 12px 32px rgba(28, 36, 32, 0.22);
   display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 1.55;
 }
+@media (max-width: 1280px) {
+  .weather-stats { grid-template-columns: repeat(2, minmax(56px, auto)); }
+  .air-card { flex-basis: 92px; padding: 8px 8px; }
+  .meal-card { flex-basis: 180px; }
+}
 @media (max-width: 900px) {
-  .public-bar { flex-basis: 100%; order: 3; }
-  .public-meal-btn { max-width: 88vw; }
+  .public-cards {
+    flex-basis: 100%; order: 3; justify-content: flex-start;
+    overflow-x: auto; padding-bottom: 4px;
+    scrollbar-width: thin; -webkit-overflow-scrolling: touch;
+  }
+  .mini-card { flex: none; }
+  .meal-card { flex-basis: 200px; }
   .public-meal-pop { left: 0; right: auto; }
 }
 

@@ -12,7 +12,8 @@
 - 교직원 출장현황, 특별실 예약현황판(시정표 교시 단위 예약), 회의록 안건·결정
 - 하단 공유드라이브 폴더 4개 바로가기 (업무자료·학급운영·행사사진·양식모음 등)
 - 교직원 누구나 할일·안내·공문 입력 가능, 설정 메뉴만 관리자 접근
-- 상단 공공데이터: 오늘 날씨·온도, 대기질(미세먼지 등급), 오늘 급식(누르면 전체 메뉴)
+- 상단 공공데이터 미니 카드: 날씨(지역·온도·상태·습도·풍속·체감·자외선), 대기질 4종
+  (미세먼지·초미세먼지·오존·이산화질소 수치·등급 점), 오늘 급식(누르면 전체 메뉴)
   — API 키는 Apps Script 스크립트 속성에만 보관하고 화면·설정에 입력하지 않음
 
 ## 구조
@@ -158,8 +159,8 @@ jobs:
 | `meetings` | 회의록 `{date, title, agenda, decision, done}` | 구성원 전원 |
 | `driveFolders` | 공유드라이브 폴더 4개 `{name, url, order, manual}` | Apps Script가 상위 폴더 동기화, 이름·링크는 관리자가 설정에서 수정 가능(수정한 폴더는 `manual` 표시로 동기화가 덮지 않음) |
 | `members` | 허용 명단 `{role, name, classId}` (문서 ID=이메일) | admin |
-| `settings/app` | 학교 이름·기본 보기·학급별 제출 체크 사용 여부·학급 목록·특별실 목록·시정표·관리자 명단·공공데이터 표시 설정 `{schoolName, defaultEventView, useClassCheck, classes[], rooms[], periods[{id, label, start, end}], admins[], adminEmails[], publicData{showWeather, showAir, showMeal, regionName, gridX, gridY, educationOfficeCode, schoolCode}}` — API 키는 저장하지 않음 | admin(설정 화면) |
-| `publicData/today` | 오늘 날씨·대기질·급식 `{date, weather{condition, temp, minTemp, maxTemp, pop}, air{grade, pm10, pm25, regionName}, meal{menu[], calories}, updatedAt}` | Apps Script |
+| `settings/app` | 학교 이름·기본 보기·학급별 제출 체크 사용 여부·학급 목록·특별실 목록·시정표·관리자 명단·공공데이터 표시 설정 `{schoolName, defaultEventView, useClassCheck, classes[], rooms[], periods[{id, label, start, end}], admins[], adminEmails[], publicData{showWeather, showAir, showMeal, regionName, gridX, gridY, uvAreaNo, educationOfficeCode, schoolCode}}` — API 키는 저장하지 않음 | admin(설정 화면) |
+| `publicData/today` | 오늘 날씨·대기질·급식 `{date, weather{condition, temp, minTemp, maxTemp, pop, humidity, windSpeed, feelsLike, uvIndex}, air{grade, regionName, pm10{value, grade}, pm25{value, grade}, o3{value, grade}, no2{value, grade}}, meal{menu[], calories}, updatedAt}` | Apps Script |
 | `meta/sync` | 마지막 동기화 시각 `{lastSyncAt}` | Apps Script |
 
 학급 목록과 특별실 목록은 관리자 설정 화면에서 바꿀 수 있어요.
@@ -170,15 +171,18 @@ jobs:
 
 ## 공공데이터(날씨·대기질·급식)
 
-상단에 오늘 날씨·온도, 대기질 등급, 오늘 급식이 한 줄로 보여요.
-급식은 앞부분만 보이고 누르면 전체 메뉴가 펼쳐져요.
+상단에 미니 카드로 보여요. 날씨 카드(지역·온도·상태와 습도·풍속·체감온도·자외선),
+대기질 카드 4개(미세먼지 PM10·초미세먼지 PM2.5·오존 O₃·이산화질소 NO₂ 수치와 등급 점),
+급식 카드(앞부분만 보이고 누르면 전체 메뉴가 펼쳐져요).
 
-- 출처: 기상청 단기예보, 한국환경공단 에어코리아, 나이스 급식식단정보
+- 출처: 기상청 단기예보·초단기실황·생활기상지수(자외선), 한국환경공단 에어코리아,
+  나이스 급식식단정보. 체감온도는 기온·습도·풍속으로 계산해요.
+  자외선은 설정에 행정구역코드를 넣었을 때만 불러와요.
 - **API 키는 대시보드 설정에 입력하지 않아요.** Apps Script 프로젝트 설정의
   스크립트 속성에만 보관하고, 스크립트가 불러온 결과만 Firestore
   `publicData/today`에 써요. 키가 브라우저로 내려가지 않아요.
 - 설정 화면(공공데이터 묶음)에서는 표시 여부, 지역명(시도명), 기상청 격자 X·Y,
-  시도교육청 코드·학교 코드만 정해요. 키 변경 방법 안내도 설정 안에 있어요.
+  자외선 지역 코드(행정구역코드, 선택), 시도교육청 코드·학교 코드만 정해요. 키 변경 방법 안내도 설정 안에 있어요.
 - 키 발급과 스크립트 속성 등록 순서는 [apps-script/README.md](apps-script/README.md)를 보세요.
 
 ## 첨부파일·사진
