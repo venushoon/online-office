@@ -1,0 +1,163 @@
+import { useEffect, useState, useCallback } from 'react';
+import { isFirebaseConfigured, loadFirebase } from './firebase.js';
+import { makeSeed } from './seed.js';
+import { uid } from './date.js';
+
+const STORAGE_KEY = 'online-office-demo-v1';
+const COLLECTIONS = ['events', 'notices', 'tasks', 'trips', 'reservations', 'meetings', 'driveFiles'];
+
+function loadDemo() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch { /* 무시하고 새로 만듦 */ }
+  return makeSeed();
+}
+
+/**
+ * 데모 모드: 예시 데이터 + localStorage 유지
+ * 실연동 모드: Google 로그인 + Firestore 실시간 구독
+ * 반환: { mode, user, member, data, actions, authError }
+ * member: { role: 'admin'|'support'|'teacher', classId, name } (데모에서는 null, 보기 전환으로 대체)
+ */
+export function useDashboard() {
+  const mode = isFirebaseConfigured ? 'firebase' : 'demo';
+  const [user, setUser] = useState(null);
+  const [member, setMember] = useState(null);
+  const [authError, setAuthError] = useState('');
+  const [data, setData] = useState(() => (mode === 'demo' ? loadDemo() : null));
+
+  // 데모: 변경 시 localStorage 저장
+  useEffect(() => {
+    if (mode === 'demo' && data) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch { /* 용량 초과 무시 */ }
+    }
+  }, [mode, data]);
+
+  // 실연동: 로그인 상태 + members 문서 + 컬렉션 구독
+  useEffect(() => {
+    if (mode !== 'firebase') return undefined;
+    let unsubs = [];
+    let cancelled = false;
+
+    (async () => {
+      const { auth, db } = await loadFirebase();
+      const { onAuthStateChanged } = await import('firebase/auth');
+      const { collection, doc, onSnapshot } = await import('firebase/firestore');
+
+      const unsubAuth = onAuthStateChanged(auth, (u) => {
+        unsubs.forEach((fn) => fn());
+        unsubs = [];
+        setUser(u);
+        setMember(null);
+        if (!u) { setData(null); return; }
+
+        // 허용 명단: members/{이메일}
+        unsubs.push(onSnapshot(doc(db, 'members', u.email), (snap) => {
+          if (cancelled) return;
+          if (snap.exists()) {
+            setMember({ email: u.email, ...snap.data() });
+            setAuthError('');
+          } else {
+            setMember(null);
+            setAuthError('허용 명단(members)에 등록되지 않은 계정이에요. 관리자에게 등록을 요청해 주세요.');
+          }
+        }, (e) => setAuthError(`명단 확인 실패: ${e.message}`)));
+
+        const next = { lastSync: '' };
+        COLLECTIONS.forEach((name) => {
+          next[name] = [];
+          unsubs.push(onSnapshot(collection(db, name), (snap) => {
+            if (cancelled) return;
+            next[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setData({ ...next });
+          }, (e) => setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`)));
+        });
+        unsubs.push(onSnapshot(doc(db, 'meta', 'sync'), (snap) => {
+          if (cancelled) return;
+          next.lastSync = snap.exists() ? (snap.data().lastSyncAt || '') : '';
+          setData({ ...next });
+        }, () => { /* 동기화 문서가 아직 없을 수 있음 */ }));
+      });
+      unsubs.push(unsubAuth);
+    })();
+
+    return () => { cancelled = true; unsubs.forEach((fn) => fn()); };
+  }, [mode]);
+
+  const signIn = useCallback(async () => {
+    const { auth, googleProvider } = await loadFirebase();
+    const { signInWithPopup } = await import('firebase/auth');
+    try {
+      setAuthError('');
+      await signInWithPopup(auth, googleProvider);
+    } catch (e) {
+      setAuthError(`로그인 실패: ${e.message}`);
+    }
+  }, []);
+
+  const signOut = useCallback(async () => {
+    const { auth } = await loadFirebase();
+    const { signOut: fbSignOut } = await import('firebase/auth');
+    await fbSignOut(auth);
+  }, []);
+
+  // ---- 쓰기 동작 (데모/Firestore 공통 인터페이스) ----
+  const mutateDemo = useCallback((fn) => {
+    setData((prev) => fn(structuredClone(prev)));
+  }, []);
+
+  const fsWrite = useCallback(async (fn) => {
+    const { db } = await loadFirebase();
+    const fs = await import('firebase/firestore');
+    await fn(fs, db);
+  }, []);
+
+  const actions = {
+    async addItem(collectionName, item) {
+      if (mode === 'demo') {
+        mutateDemo((d) => { d[collectionName].push({ id: uid(), ...item }); return d; });
+      } else {
+        await fsWrite(async ({ collection, addDoc }, db) => {
+          await addDoc(collection(db, collectionName), item);
+        });
+      }
+    },
+    async updateItem(collectionName, id, patch) {
+      if (mode === 'demo') {
+        mutateDemo((d) => {
+          const it = d[collectionName].find((x) => x.id === id);
+          if (it) Object.assign(it, patch);
+          return d;
+        });
+      } else {
+        await fsWrite(async ({ doc, updateDoc }, db) => {
+          await updateDoc(doc(db, collectionName, id), patch);
+        });
+      }
+    },
+    async deleteItem(collectionName, id) {
+      if (mode === 'demo') {
+        mutateDemo((d) => {
+          d[collectionName] = d[collectionName].filter((x) => x.id !== id);
+          return d;
+        });
+      } else {
+        await fsWrite(async ({ doc, deleteDoc }, db) => {
+          await deleteDoc(doc(db, collectionName, id));
+        });
+      }
+    },
+    async toggleSubmission(task, classId) {
+      const submissions = { ...(task.submissions || {}), [classId]: !(task.submissions || {})[classId] };
+      await actions.updateItem('tasks', task.id, { submissions });
+    },
+    resetDemo() {
+      if (mode !== 'demo') return;
+      localStorage.removeItem(STORAGE_KEY);
+      setData(makeSeed());
+    },
+  };
+
+  return { mode, user, member, data, actions, authError, signIn, signOut };
+}
