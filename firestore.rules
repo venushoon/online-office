@@ -28,6 +28,39 @@ service cloud.firestore {
       return isMember() && role() == 'admin';
     }
 
+    // 첨부 검증 (Storage 없이 문서에 직접 저장하므로 개수·크기·형식을 제한)
+    // attachments: [{kind: photo|file|link, name, size, dataUrl?, url?}]
+    // 전체 최대 6개(사진 3장 제한은 화면에서 검사), dataUrl 문자열은 문서 1MB 상한 안에서 제한
+    function validAttachment(a) {
+      return a is map
+        && a.keys().hasOnly(['id', 'kind', 'name', 'type', 'size', 'dataUrl', 'url'])
+        && a.kind in ['photo', 'file', 'link']
+        && a.name is string && a.name.size() > 0 && a.name.size() <= 200
+        && (!('size' in a) || (a.size is number && a.size >= 0 && a.size <= 512000))
+        && (a.kind != 'photo'
+            || ('dataUrl' in a && a.dataUrl is string
+                && a.dataUrl.size() <= 300000
+                && a.dataUrl.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')))
+        && (a.kind != 'file'
+            || ('dataUrl' in a && a.dataUrl is string
+                && a.dataUrl.size() <= 700000
+                && a.dataUrl.matches('data:[^;,]+;base64,[A-Za-z0-9+/=]+')))
+        && (a.kind != 'link'
+            || ('url' in a && a.url is string && a.url.size() <= 2000
+                && a.url.matches('https?://.+')));
+    }
+    function validAttachments(data) {
+      return !('attachments' in data)
+        || (data.attachments is list
+            && data.attachments.size() <= 6
+            && (data.attachments.size() < 1 || validAttachment(data.attachments[0]))
+            && (data.attachments.size() < 2 || validAttachment(data.attachments[1]))
+            && (data.attachments.size() < 3 || validAttachment(data.attachments[2]))
+            && (data.attachments.size() < 4 || validAttachment(data.attachments[3]))
+            && (data.attachments.size() < 5 || validAttachment(data.attachments[4]))
+            && (data.attachments.size() < 6 || validAttachment(data.attachments[5])));
+    }
+
     // 명단: 본인 문서와 전체 명단은 구성원만 읽기, 수정은 admin만
     match /members/{email} {
       allow read: if isMember() || (signedIn() && request.auth.token.email == email);
@@ -51,8 +84,9 @@ service cloud.firestore {
     // 할일·제출: staff 전체, teacher는 submissions 필드만 수정
     match /tasks/{id} {
       allow read: if isMember();
-      allow create, delete: if isStaff();
-      allow update: if isStaff()
+      allow create: if isStaff() && validAttachments(request.resource.data);
+      allow delete: if isStaff();
+      allow update: if (isStaff() && validAttachments(request.resource.data))
         || (isMember()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['submissions']));
     }
@@ -60,7 +94,8 @@ service cloud.firestore {
     // 전달사항·출장·회의록: staff만 쓰기
     match /notices/{id} {
       allow read: if isMember();
-      allow write: if isStaff();
+      allow create, update: if isStaff() && validAttachments(request.resource.data);
+      allow delete: if isStaff();
     }
     match /trips/{id} {
       allow read: if isMember();
