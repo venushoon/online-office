@@ -31,7 +31,11 @@ export function makeSeed() {
   ];
 
   const notices = [
-    { id: uid(), date: today, title: '겨울방학 계획서 제출 안내', body: '학년별 계획서를 금요일까지 공유드라이브에 올려 주세요.', pinned: true },
+    {
+      id: uid(), date: today, title: '겨울방학 계획서 제출 안내',
+      body: '학년별 계획서를 금요일까지 공유드라이브에 올려 주세요.', pinned: true,
+      attachments: [{ id: uid(), kind: 'link', name: '공유드라이브 업무자료 폴더(예시)', url: 'https://drive.google.com/', size: 0 }],
+    },
     { id: uid(), date: today, title: '급식실 공사 안내', body: '다음 주 월요일부터 3일간 급식실 공사로 도시락 급식을 합니다.', pinned: false },
   ];
 
