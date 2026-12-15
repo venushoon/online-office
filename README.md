@@ -2,7 +2,7 @@
 
 6~12학급 소규모 학교에서 업무지원팀과 선생님들이 한눈에 보는 대시보드예요.
 
-- 오늘 할일·전달사항과 학급별(유치원~6학년) 제출 체크
+- 오늘 할일·전달사항과 학급별(유치원~6학년) 제출 체크 (사진·파일·링크 첨부 가능)
 - 네이버웍스 캘린더 주중/월중행사 (불러오기 전용)
 - 교직원 출장현황, 특별실 예약현황판, 회의록 안건·결정
 - 구글 공유드라이브 최근 자료 목록
@@ -141,8 +141,8 @@ jobs:
 | 컬렉션 | 내용 | 쓰는 쪽 |
 | --- | --- | --- |
 | `events` | 날짜별 행사 `{date, title, time, place}` | Apps Script |
-| `notices` | 전달사항 `{date, title, body, pinned}` | 업무지원팀 |
-| `tasks` | 할일·제출 `{title, dueDate, targetClasses[], submissions{학급: bool}}` | 업무지원팀, 제출 체크는 담임 |
+| `notices` | 전달사항 `{date, title, body, pinned, attachments[]}` | 업무지원팀 |
+| `tasks` | 할일·제출 `{title, dueDate, targetClasses[], submissions{학급: bool}, attachments[]}` | 업무지원팀, 제출 체크는 담임 |
 | `trips` | 출장 `{date, name, reason, place, time}` | 업무지원팀 |
 | `reservations` | 특별실 예약 `{room, date, start, end, classLabel, purpose}` | 구성원 누구나 추가 |
 | `meetings` | 회의록 `{date, title, agenda, decision, done}` | 업무지원팀 |
@@ -152,6 +152,20 @@ jobs:
 
 학급 ID: `kinder`(유치원), `g1`~`g6`. 특별실 목록은 `src/lib/seed.js`의
 `ROOMS`에서 학교에 맞게 바꾸세요.
+
+## 첨부파일·사진
+
+할일과 전달사항에 사진·파일·링크를 첨부할 수 있어요. Firebase Storage는
+Blaze(결제계정)가 필요해서 쓰지 않고, 첨부를 Firestore 문서 안에 직접 저장해요.
+
+- **사진**: 최대 3장. 올릴 때 브라우저에서 긴 변 1600px 이하로 줄이고
+  장당 약 200KB 이하로 압축해요. 썸네일을 누르면 크게 볼 수 있어요.
+- **파일**: 500KB 이하만 직접 첨부돼요(양식 파일 등). 목록에서 내려받을 수 있어요.
+- **링크**: 크기 제한이 없어요. 큰 파일은 공유드라이브에 올리고 링크로 첨부하세요.
+- 항목당 첨부 총량은 700KB까지예요(Firestore 문서 1MB 상한 보호).
+  보안 규칙도 첨부 개수·크기·형식을 검사해요.
+- 데모 모드에서는 첨부가 브라우저 저장 공간(localStorage)에 들어가요.
+  공간이 가득 차면 화면에 안내가 뜨니, 첨부를 줄이거나 예시 초기화를 눌러 주세요.
 
 ## 알아둘 한계
 
