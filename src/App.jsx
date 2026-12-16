@@ -1486,8 +1486,10 @@ function SettingsModal({ data, actions, mode, onClose }) {
           </>)}
         </div>
 
+        <div className="settings-group">
+          {groupHead('share', '선생님께 알리기')}
+          {openGroup === 'share' && (<>
         <fieldset>
-          <legend>선생님께 알리기</legend>
           <div className="settings-share">
             {qrUrl && <img src={qrUrl} alt="온라인교무실 접속 QR" width="132" height="132" />}
             <div>
@@ -1500,6 +1502,8 @@ function SettingsModal({ data, actions, mode, onClose }) {
             </div>
           </div>
         </fieldset>
+          </>)}
+        </div>
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>취소</button>
