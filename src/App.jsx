@@ -723,6 +723,20 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
         {hasAttachments && (
           <AttachmentPicker attachments={form.attachments} onChange={(attachments) => set({ attachments })} />
         )}
+        <fieldset>
+          <legend>선생님께 알리기</legend>
+          <div className="settings-share">
+            {qrUrl && <img src={qrUrl} alt="온라인교무실 접속 QR" width="132" height="132" />}
+            <div>
+              <p className="hint settings-note">휴대폰 카메라로 QR을 찍으면 바로 열려요. 열린 뒤 공유 메뉴에서 홈 화면에 추가하면 앱처럼 쓸 수 있어요.</p>
+              <p className="settings-share-url">{window.location.href}</p>
+              <button type="button" className="btn btn-small" onClick={async () => {
+                await navigator.clipboard.writeText(window.location.href);
+                setCopied(true);
+              }}>{copied ? '복사됐어요' : '주소 복사'}</button>
+            </div>
+          </div>
+        </fieldset>
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>취소</button>
@@ -1252,20 +1266,6 @@ function SettingsModal({ data, actions, mode, onClose }) {
   return (
     <Modal title="설정" onClose={onClose} wide>
       <form className="modal-form settings-form" onSubmit={save}>
-        <fieldset>
-          <legend>선생님께 알리기</legend>
-          <div className="settings-share">
-            {qrUrl && <img src={qrUrl} alt="온라인교무실 접속 QR" width="132" height="132" />}
-            <div>
-              <p className="hint settings-note">휴대폰 카메라로 QR을 찍으면 바로 열려요. 열린 뒤 공유 메뉴에서 홈 화면에 추가하면 앱처럼 쓸 수 있어요.</p>
-              <p className="settings-share-url">{window.location.href}</p>
-              <button type="button" className="btn btn-small" onClick={async () => {
-                await navigator.clipboard.writeText(window.location.href);
-                setCopied(true);
-              }}>{copied ? '복사됐어요' : '주소 복사'}</button>
-            </div>
-          </div>
-        </fieldset>
         <div className="settings-group">
           {groupHead('school', '학교 · 학급')}
           {openGroup === 'school' && (<>
