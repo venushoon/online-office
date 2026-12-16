@@ -1438,7 +1438,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
           </p>
           {draft.members.map((m, i) => (
             <div className="settings-row" key={`member-${i}`}>
-              <span className="settings-folder-inputs">
+              <span className="settings-folder-inputs settings-member-inputs">
                 <input value={m.name} placeholder="이름" aria-label="교직원 이름"
                   onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
                 <input value={m.email} placeholder="학교 계정 이메일" aria-label="교직원 이메일"
