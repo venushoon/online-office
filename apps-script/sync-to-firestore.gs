@@ -1,7 +1,8 @@
 /**
  * 온라인교무실 동기화 코드
  *
- * 기존 아침 불러오기 Apps Script 프로젝트에 이 파일을 추가하세요.
+ * 새 Apps Script 프로젝트(온라인교무실 동기화 전용)에 이 파일 전체를 붙여넣으세요.
+ * 기존 아침 불러오기 프로젝트는 건드리지 않습니다.
  * - 웍스 일정 → Firestore events 컬렉션
  * - 공유드라이브 상위 폴더 목록(4개) → Firestore driveFolders 컬렉션
  *   (대시보드에서 관리자가 이름·링크를 고친 폴더는 manual 표시가 붙어 동기화가 덮지 않습니다)
@@ -18,29 +19,93 @@
  *           없으면 WEATHER_NX / WEATHER_NY / UV_AREA_NO / AIR_SIDO_NAME /
  *           NEIS_OFFICE_CODE / NEIS_SCHOOL_CODE 속성을 씁니다.
  * 2. appsscript.json에 oauthScopes 추가 (datastore, drive.readonly)
- * 3. 아래 fetchWorksEvents_()를 기존 웍스 불러오기 코드와 연결
+ * 3. OAuth2 라이브러리 추가 + authorizeWorks 실행해 웍스 인증
  * 4. installSyncTriggers()를 한 번 실행해 시간 트리거 설치
  *
- * 비밀값(웍스 키 등)은 이 파일에 넣지 마세요. 기존 방식대로
- * 스크립트 속성이나 기존 코드에만 두세요.
+ * 비밀값(CLIENT_SECRET 등)은 이 파일에 넣지 말고 스크립트 속성에만 두세요.
+ * 속성: CLIENT_ID, CLIENT_SECRET, TARGET_CALENDAR_ID, FIREBASE_PROJECT_ID
  */
 
 // ------------------------------------------------------------------
-// 1) 기존 웍스 불러오기와 연결하는 부분
+// 1) 네이버웍스 캘린더 불러오기 (OAuth2 라이브러리 필요)
 // ------------------------------------------------------------------
 
-/**
- * 기존 아침 불러오기 코드가 가져오는 웍스 일정을
- * [{ date: 'yyyy-MM-dd', title: '행사명' }, ...]
- * 형태로 돌려주도록 이 함수 안을 바꿔 주세요.
- * 행사명만 불러옵니다. 시간·장소는 저장하지도 표시하지도 않습니다.
- */
+const WORKS_BASE = 'https://www.worksapis.com/v1.0';
+const OAUTH_SERVICE = 'NAVER_WORKS_USER';
+
+function getOAuthService() {
+  const prop = PropertiesService.getScriptProperties();
+  const clientId = prop.getProperty('CLIENT_ID');
+  const clientSecret = prop.getProperty('CLIENT_SECRET');
+  if (!clientId || !clientSecret) throw new Error('Script Properties에 CLIENT_ID / CLIENT_SECRET를 먼저 저장하세요.');
+  return OAuth2.createService(OAUTH_SERVICE)
+    .setAuthorizationBaseUrl('https://auth.worksmobile.com/oauth2/v2.0/authorize')
+    .setTokenUrl('https://auth.worksmobile.com/oauth2/v2.0/token')
+    .setClientId(clientId)
+    .setClientSecret(clientSecret)
+    .setCallbackFunction('authCallback')
+    .setScope('calendar')
+    .setParam('response_type', 'code')
+    .setParam('access_type', 'offline')
+    .setParam('prompt', 'consent')
+    .setPropertyStore(PropertiesService.getScriptProperties());
+}
+
+function authorizeWorks() {
+  const service = getOAuthService();
+  if (service.hasAccess()) { Logger.log('이미 웍스 인증이 완료됐습니다.'); return; }
+  Logger.log('아래 주소를 브라우저에서 열어 웍스 인증을 완료하세요:\n' + service.getAuthorizationUrl());
+}
+
+function authCallback(request) {
+  const service = getOAuthService();
+  const ok = service.handleCallback(request);
+  return HtmlService.createHtmlOutput(ok ? '웍스 인증 완료. 이 창을 닫고 Apps Script로 돌아가세요.' : '웍스 인증 실패. 다시 시도하세요.');
+}
+
+function resetWorksAuth() { getOAuthService().reset(); }
+
 function fetchWorksEvents_() {
-  // TODO: 기존 웍스 캘린더 조회 코드를 호출해 위 형태로 변환해 반환
-  // 예) return getWorksCalendarEvents().map(function (ev) {
-  //       return { date: ev.date, title: ev.summary };
-  //     });
-  throw new Error('fetchWorksEvents_()를 기존 웍스 불러오기 코드와 연결해 주세요.');
+  const service = getOAuthService();
+  if (!service.hasAccess()) throw new Error('웍스 인증이 없습니다. authorizeWorks를 실행해 실행 로그의 주소로 인증하세요.');
+  const calendarId = PropertiesService.getScriptProperties().getProperty('TARGET_CALENDAR_ID');
+  if (!calendarId) throw new Error('Script Properties에 TARGET_CALENDAR_ID를 먼저 저장하세요.');
+  const out = [], seen = {};
+  const start = new Date(); start.setDate(start.getDate() - 7);
+  // 웍스 API는 한 번에 최대 31일이라 30일씩 나눠 조회 (지난 7일~앞으로 60일)
+  for (let offset = 0; offset < 68; offset += 30) {
+    const from = new Date(start); from.setDate(from.getDate() + offset);
+    const until = new Date(from); until.setDate(until.getDate() + Math.min(30, 68 - offset));
+    const fromISO = Utilities.formatDate(from, 'Asia/Seoul', "yyyy-MM-dd'T'00:00:00+09:00");
+    const untilISO = Utilities.formatDate(until, 'Asia/Seoul', "yyyy-MM-dd'T'00:00:00+09:00");
+    const url = WORKS_BASE + '/users/me/calendars/' + encodeURIComponent(calendarId) +
+      '/events?fromDateTime=' + encodeURIComponent(fromISO) + '&untilDateTime=' + encodeURIComponent(untilISO);
+    const res = UrlFetchApp.fetch(url, { headers: { Authorization: 'Bearer ' + service.getAccessToken() }, muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error('웍스 일정 조회 실패 (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 300));
+    const data = JSON.parse(res.getContentText());
+    (data.events || []).forEach(function (item) {
+      (item.eventComponents || []).forEach(function (ev) {
+        const title = String(ev.summary || '').trim();
+        if (!title || !ev.start) return;
+        const startDate = String(ev.start.date || ev.start.dateTime || '').slice(0, 10);
+        if (!startDate) return;
+        // 여러 날 행사면 날짜마다 표시 (종일 행사의 종료일은 제외)
+        let endDate = startDate;
+        if (ev.end && ev.end.date) {
+          const d = new Date(ev.end.date + 'T00:00:00+09:00'); d.setDate(d.getDate() - 1);
+          endDate = Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd');
+        } else if (ev.end && ev.end.dateTime) endDate = String(ev.end.dateTime).slice(0, 10);
+        if (endDate < startDate) endDate = startDate;
+        for (let d = new Date(startDate + 'T00:00:00+09:00'); ; d.setDate(d.getDate() + 1)) {
+          const date = Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd');
+          const key = date + '|' + title;
+          if (!seen[key]) { seen[key] = true; out.push({ date: date, title: title }); }
+          if (date >= endDate) break;
+        }
+      });
+    });
+  }
+  return out;
 }
 
 /** 아침 불러오기 + 동기화를 한 번에 실행 (트리거가 이 함수를 부릅니다) */
@@ -429,10 +494,10 @@ function feelsLike_(temp, humidity, windSpeed) {
   return Math.round(feels);
 }
 
-/** 자외선지수: 기상청 생활기상지수 조회서비스 V4 (areaNo는 행정구역코드 10자리) */
+/** 자외선지수: 기상청 생활기상지수 조회서비스 V5 (areaNo는 행정구역코드 10자리) */
 function fetchUvIndex_(serviceKey, areaNo, now) {
   var json = fetchJson_(
-    'https://apis.data.go.kr/1360000/LivingWthrIdxServiceV4/getUVIdxV4' +
+    'https://apis.data.go.kr/1360000/LivingWthrIdxServiceV5/getUVIdxV5' +
     '?serviceKey=' + encodeURIComponent(serviceKey) +
     '&pageNo=1&numOfRows=10&dataType=JSON' +
     '&areaNo=' + encodeURIComponent(areaNo) +
@@ -448,6 +513,8 @@ function fetchUvIndex_(serviceKey, areaNo, now) {
 }
 
 function fetchAirKorea_(serviceKey, sidoName) {
+  var sidoMap = { '충청남도': '충남', '충청북도': '충북', '전라남도': '전남', '전북특별자치도': '전북', '전라북도': '전북', '경상남도': '경남', '경상북도': '경북', '경기도': '경기', '강원특별자치도': '강원', '강원도': '강원', '제주특별자치도': '제주', '서울특별시': '서울', '부산광역시': '부산', '대구광역시': '대구', '인천광역시': '인천', '광주광역시': '광주', '대전광역시': '대전', '울산광역시': '울산', '세종특별자치시': '세종' };
+  sidoName = sidoMap[sidoName] || sidoName;
   var json = fetchJson_(
     'https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty' +
     '?serviceKey=' + encodeURIComponent(serviceKey) +

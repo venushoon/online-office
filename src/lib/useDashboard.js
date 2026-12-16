@@ -263,24 +263,63 @@ export function useDashboard() {
       }
     },
     async saveMembers(members) {
+      await actions.saveAllSettings({ members });
+    },
+    async saveAllSettings({ settings, members, folders, oldFolderIds }) {
       if (mode === 'demo') {
-        mutateDemo((d) => { d.members = members.map((m) => ({ id: m.email, ...m })); return d; });
-      } else {
-        await fsWrite(async ({ collection, doc, getDocs, setDoc, deleteDoc }, db) => {
-          const snap = await getDocs(collection(db, 'members'));
-          const keep = new Set(members.map((m) => m.email));
-          for (const old of snap.docs) {
-            if (!keep.has(old.id)) await deleteDoc(doc(db, 'members', old.id));
-          }
-          for (const m of members) {
-            await setDoc(doc(db, 'members', m.email), { name: m.name, role: m.role });
-          }
+        mutateDemo((d) => {
+          if (settings) { d.settings = { ...d.settings, ...settings }; delete d.settings.reservationUnitMinutes; }
+          if (members) d.members = members.map((m) => ({ id: m.email, ...m }));
+          if (folders) d.driveFolders = folders.map((f) => ({ id: f.id || uid(), ...f.data }));
+          return d;
         });
+        return;
       }
+      await fsWrite(async ({ collection, doc, getDocs, writeBatch, deleteField }, db) => {
+        const batch = writeBatch(db);
+        if (settings) {
+          batch.set(doc(db, 'settings', 'app'),
+            { ...settings, reservationUnitMinutes: deleteField() }, { merge: true });
+        }
+        if (members) {
+          const snap = await getDocs(collection(db, 'members'));
+          const existing = new Map(snap.docs.map((d) => [d.id, d.data()]));
+          const keep = new Set(members.map((m) => m.email));
+          for (const old of snap.docs) if (!keep.has(old.id)) batch.delete(doc(db, 'members', old.id));
+          for (const m of members) {
+            batch.set(doc(db, 'members', m.email), { ...(existing.get(m.email) || {}), ...m });
+          }
+        }
+        if (folders) {
+          const keep = new Set(folders.map((f) => f.id).filter(Boolean));
+          for (const id of oldFolderIds || []) if (!keep.has(id)) batch.delete(doc(db, 'driveFolders', id));
+          for (const f of folders) {
+            const ref = f.id ? doc(db, 'driveFolders', f.id) : doc(collection(db, 'driveFolders'));
+            batch.set(ref, f.data, { merge: true });
+          }
+        }
+        await batch.commit();
+      });
     },
     async toggleSubmission(task, classId) {
-      const submissions = { ...(task.submissions || {}), [classId]: !(task.submissions || {})[classId] };
-      await actions.updateItem('tasks', task.id, { submissions });
+      if (mode === 'demo') {
+        mutateDemo((d) => {
+          const t = d.tasks.find((x) => x.id === task.id);
+          if (t) t.submissions = { ...(t.submissions || {}), [classId]: !(t.submissions || {})[classId] };
+          return d;
+        });
+        return;
+      }
+      await fsWrite(async ({ doc, runTransaction }, db) => {
+        const ref = doc(db, 'tasks', task.id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          const submissions = { ...(snap.data().submissions || {}) };
+          submissions[classId] = !submissions[classId];
+          tx.update(ref, { submissions });
+        });
+      });
     },
     resetDemo() {
       if (mode !== 'demo') return;

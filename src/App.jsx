@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import { useDashboard } from './lib/useDashboard.js';
 import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
-  DAY_NAMES, todayISO, weekDates, monthCells,
+  DAY_NAMES, todayISO, weekDates, monthCells, addDays,
   formatKoreanDate, formatFullDate,
 } from './lib/date.js';
 import {
@@ -70,9 +70,18 @@ function Panel({ title, badge, children, action, className = '' }) {
     </section>
   );
 }
+function confirmDelete(actions, collection, id, label = '이 항목') {
+  if (window.confirm(`${label}을(를) 삭제할까요?`)) actions.deleteItem(collection, id);
+}
 /* ---------- 첨부 (사진·파일·링크) ---------- */
 function AttachmentList({ attachments, compact = false }) {
   const [lightbox, setLightbox] = useState(null);
+  useEffect(() => {
+    if (!lightbox) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setLightbox(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [lightbox]);
   if (!attachments?.length) return null;
   if (compact) {
     // 주중행사 열 안에서는 첨부를 파일명 한 줄 링크로만 표시
@@ -230,8 +239,8 @@ function AttachmentPicker({ attachments, onChange }) {
       </div>
       {linkOpen && (
         <div className="attach-link-form">
-          <input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="링크 주소 (공유드라이브 등)" />
-          <input value={linkName} onChange={(e) => setLinkName(e.target.value)} placeholder="링크 이름 (선택)" />
+          <input value={linkUrl} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onAddLink(); } }} onChange={(e) => setLinkUrl(e.target.value)} placeholder="링크 주소 (공유드라이브 등)" />
+          <input value={linkName} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onAddLink(); } }} onChange={(e) => setLinkName(e.target.value)} placeholder="링크 이름 (선택)" />
           <button type="button" className="btn btn-small" onClick={onAddLink}>링크 추가</button>
         </div>
       )}
@@ -403,7 +412,11 @@ function PublicDataBar({ publicData, settings, today }) {
 
 export default function App() {
   const { mode, user, member, data, actions, authError, storageError, signIn, signOut } = useDashboard();
-  const today = todayISO();
+  const [today, setToday] = useState(todayISO());
+  useEffect(() => {
+    const id = setInterval(() => setToday(todayISO()), 60000);
+    return () => clearInterval(id);
+  }, []);
   const settings = data?.settings || {};
   const schoolName = settings.schoolName || SCHOOL_NAME;
   const classes = settings.classes?.length ? settings.classes : CLASSES;
@@ -416,7 +429,7 @@ export default function App() {
       || (settings.admins || []).some((a) => a.email && a.email === user?.email);
   const [modal, setModal] = useState(null); // {kind, item?}
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [myClass, setMyClass] = useState('g4');
+  const [myClass, setMyClass] = useState(() => localStorage.getItem('online-office-my-class') || 'g4');
   const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
 
   if (mode === 'firebase' && !user) {
@@ -468,7 +481,7 @@ export default function App() {
           {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
             <label className="class-select">
               내 학급
-              <select value={effectiveClass} onChange={(e) => setMyClass(e.target.value)}>
+              <select value={effectiveClass} onChange={(e) => { setMyClass(e.target.value); localStorage.setItem('online-office-my-class', e.target.value); }}>
                 {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </label>
@@ -533,13 +546,14 @@ export default function App() {
 
 /* ---------- 모달 공통 ---------- */
 function Modal({ title, onClose, children, wide = false }) {
+  const downOnBackdrop = useRef(false);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="modal-backdrop" role="presentation" onClick={onClose}>
+    <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }} onClick={(e) => { if (downOnBackdrop.current && e.target === e.currentTarget) onClose(); }}>
       <div
         className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}
         onClick={(e) => e.stopPropagation()}
@@ -575,6 +589,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
   }));
   const periods = getPeriods(settings);
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   useEffect(() => {
     if (kind !== 'reservations') return;
@@ -593,6 +608,10 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
 
   const submit = async (e) => {
     e.preventDefault();
+    if (saving) return;
+    const required = { notices: form.title, tasks: form.title, documents: form.title, trips: form.name, meetings: form.title }[kind];
+    if (required !== undefined && !required.trim()) { setError('필수 내용을 입력해 주세요.'); return; }
+    if (kind === 'trips' && !form.reason.trim()) { setError('출장 사유를 입력해 주세요.'); return; }
     if (hasAttachments) {
       const problem = validateAttachments(form.attachments);
       if (problem) { setError(problem); return; }
@@ -632,10 +651,45 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
       });
       if (overlaps) { setError('같은 교시에 이미 예약이 있어요. 다른 교시를 골라 주세요.'); return; }
     }
-    setError('');
-    if (editing) await actions.updateItem(kind, item.id, payload);
-    else await actions.addItem(kind, payload);
-    onClose();
+    setError(''); setSaving(true);
+    try {
+      const folderPayloads = cleanFolders.map((f, index) => {
+        const changed = !f.id || f.name.trim() !== f.origName || f.url.trim() !== f.origUrl;
+        return {
+          id: f.id || null,
+          data: {
+            name: f.name.trim(), url: f.url.trim(), order: String(index + 1),
+            ...(changed ? { manual: 'true' } : (f.manual ? { manual: f.manual } : {})),
+          },
+        };
+      });
+      await actions.saveAllSettings({
+        settings: {
+          schoolName: draft.schoolName.trim(),
+          defaultEventView: draft.defaultEventView,
+          useClassCheck: draft.useClassCheck,
+          classes, rooms, periods,
+          admins,
+          adminEmails: admins.map((a) => a.email).filter(Boolean),
+          publicData: {
+            ...draft.publicData,
+            regionName: draft.publicData.regionName.trim(),
+            gridX: String(draft.publicData.gridX).trim(),
+            gridY: String(draft.publicData.gridY).trim(),
+            educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
+            schoolCode: draft.publicData.schoolCode.trim(),
+            uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
+          },
+        },
+        members,
+        folders: folderPayloads,
+        oldFolderIds: (data.driveFolders || []).map((f) => f.id),
+      });
+      onClose();
+    } catch (err) {
+      setError(`저장하지 못했어요: ${err.message}`);
+      setSaving(false);
+    }
   };
 
   return (
@@ -726,7 +780,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>취소</button>
-          <button type="submit" className="btn btn-primary">{editing ? '수정 저장' : '등록'}</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? '저장 중…' : editing ? '수정 저장' : '등록'}</button>
         </div>
       </form>
     </Modal>
@@ -752,7 +806,7 @@ function NoticesPanel({ data, actions, openModal }) {
           </div>
           <span className="head-actions">
             <button type="button" className="btn btn-mini" onClick={() => openModal('notices', n)}>수정</button>
-            <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('notices', n.id)}>삭제</button>
+            <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'notices', n.id, '공지')}>삭제</button>
           </span>
         </article>
       ))}
@@ -766,6 +820,7 @@ function deadlineInfo(dueDate, today) {
   const diff = Math.round((new Date(`${dueDate}T00:00:00`) - new Date(`${today}T00:00:00`)) / 86400000);
   if (diff === 0) return { label: '오늘 마감', state: 'urgent' };
   if (diff === 1) return { label: '내일 마감', state: 'urgent' };
+  if (diff < 0) return { label: `${-diff}일 지남`, state: 'urgent' };
   return { label: `D-${diff}`, state: '' };
 }
 
@@ -792,6 +847,7 @@ function SubmissionChips({ task, actions, classes, myClass }) {
 function EventsPanel({ data, actions, openModal, settings, classes, myClass, today, mode }) {
   const [eventMode, setEventMode] = useState(settings.defaultEventView === 'month' ? 'month' : 'week');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [anchor, setAnchor] = useState(today);
   const addMenuRef = useRef(null);
   useEffect(() => {
     if (!addMenuOpen) return undefined;
@@ -811,21 +867,32 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
     const map = {};
     const push = (date, item) => { if (date) (map[date] ||= []).push(item); };
     data.events.forEach((ev) => push(ev.date, { kind: 'event', ...ev }));
-    // 마감 지난 할일·공문은 화면에 표시하지 않음 (데이터는 그대로 둠)
-    tasks.filter((t) => t.dueDate >= today).forEach((t) => push(t.dueDate, { kind: 'task', ...t }));
-    documents.filter((d) => d.dueDate >= today).forEach((d) => push(d.dueDate, { kind: 'document', ...d }));
+    tasks.forEach((t) => push(t.dueDate, { kind: 'task', ...t }));
+    documents.forEach((d) => push(d.dueDate, { kind: 'document', ...d }));
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data.events, data.tasks, data.documents, today]);
 
-  const week = weekDates(today);
+  const week = weekDates(anchor);
   const weekRows = week.filter((date, i) => i < 5 || (byDate[date] || []).length > 0);
-  const monthLabel = `${Number(today.slice(0, 4))}년 ${Number(today.slice(5, 7))}월`;
+  const monthLabel = `${Number(anchor.slice(0, 4))}년 ${Number(anchor.slice(5, 7))}월`;
+  const overdue = [
+    ...tasks.filter((t) => t.dueDate < today).map((t) => ({ kind: 'task', ...t })),
+    ...documents.filter((d) => d.dueDate < today).map((d) => ({ kind: 'document', ...d })),
+  ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const moveAnchor = (dir) => {
+    if (eventMode === 'week') setAnchor(addDays(anchor, dir * 7));
+    else {
+      const d = new Date(`${anchor}T00:00:00`);
+      d.setMonth(d.getMonth() + dir, 1);
+      setAnchor(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`);
+    }
+  };
 
   const itemActions = (kind, item) => (
     <span className="item-actions">
       <button type="button" className="item-action" onClick={() => openModal(kind, item)}>수정</button>
-      <button type="button" className="item-action" onClick={() => actions.deleteItem(kind, item.id)}>삭제</button>
+      <button type="button" className="item-action" onClick={() => confirmDelete(actions, kind, item.id)}>삭제</button>
     </span>
   );
 
@@ -884,6 +951,11 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
               </span>
             )}
           </span>
+          <span className="head-actions">
+            <button type="button" className="btn btn-small" aria-label="이전" onClick={() => moveAnchor(-1)}>‹</button>
+            <button type="button" className="btn btn-small" onClick={() => setAnchor(today)}>오늘</button>
+            <button type="button" className="btn btn-small" aria-label="다음" onClick={() => moveAnchor(1)}>›</button>
+          </span>
           <div className="view-switch small" role="tablist" aria-label="행사 보기">
             <button type="button" role="tab" aria-selected={eventMode === 'week'} className={eventMode === 'week' ? 'active' : ''} onClick={() => setEventMode('week')}>주중행사</button>
             <button type="button" role="tab" aria-selected={eventMode === 'month'} className={eventMode === 'month' ? 'active' : ''} onClick={() => setEventMode('month')}>월중행사</button>
@@ -891,6 +963,19 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
         </span>
       )}
     >
+      {overdue.length > 0 && (
+        <div className="overdue-strip">
+          <strong>마감 지남 {overdue.length}건</strong>
+          {overdue.map((item) => (
+            <span key={`${item.kind}-${item.id}`} className="overdue-item">
+              <button type="button" className="overdue-title" onClick={() => openModal(item.kind === 'task' ? 'tasks' : 'documents', item)}>
+                {item.kind === 'task' ? '할일' : '공문'} · {item.title} ({deadlineInfo(item.dueDate, today).label})
+              </button>
+              <button type="button" className="item-action" onClick={() => confirmDelete(actions, item.kind === 'task' ? 'tasks' : 'documents', item.id)}>삭제</button>
+            </span>
+          ))}
+        </div>
+      )}
       <div className="events-body">
         {eventMode === 'week' ? (
           <div className="week-list">
@@ -936,22 +1021,24 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
             <p className="month-label">{monthLabel}</p>
             <div className="month-grid">
               {DAY_NAMES.map((d) => <div key={d} className="month-dow">{d}</div>)}
-              {monthCells(today).map((date) => {
-                const inMonth = date.slice(0, 7) === today.slice(0, 7);
+              {monthCells(anchor).map((date) => {
+                const inMonth = date.slice(0, 7) === anchor.slice(0, 7);
                 const dayItems = byDate[date] || [];
                 return (
                   <div key={date} className={`month-cell${date === today ? ' today' : ''}${inMonth ? '' : ' dim'}`}>
                     <strong>{Number(date.slice(8, 10))}</strong>
                     {dayItems.slice(0, 4).map((item) => (
-                      <div
+                      <button
+                        type="button"
                         key={`${item.kind}-${item.id}`}
                         className={`month-event month-${item.kind}`}
                         title={item.kind === 'event' ? item.title : `${item.kind === 'task' ? '할일' : '공문 마감'} · ${item.title}`}
+                        onClick={() => { if (item.kind !== 'event') openModal(item.kind === 'task' ? 'tasks' : 'documents', item); }}
                       >
                         {item.kind === 'task' ? '할일 · ' : item.kind === 'document' ? '공문 · ' : ''}{item.title}
-                      </div>
+                      </button>
                     ))}
-                    {dayItems.length > 4 && <div className="month-more">외 {dayItems.length - 4}건</div>}
+                    {dayItems.length > 4 && <button type="button" className="month-more" onClick={() => { setAnchor(date); setEventMode('week'); }}>외 {dayItems.length - 4}건</button>}
                   </div>
                 );
               })}
@@ -983,7 +1070,7 @@ function TripsPanel({ data, actions, openModal, today }) {
           <span className="row-side">{t.date === today ? '오늘' : formatKoreanDate(t.date)}{t.time ? ` ${t.time}` : ''}</span>
           <span className="head-actions">
             <button type="button" className="btn btn-mini" onClick={() => openModal('trips', t)}>수정</button>
-            <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('trips', t.id)}>삭제</button>
+            <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'trips', t.id, '출장')}>삭제</button>
           </span>
         </div>
       ))}
@@ -995,6 +1082,8 @@ function TripsPanel({ data, actions, openModal, today }) {
 /* ---------- 특별실 예약 ---------- */
 function RoomsPanel({ data, actions, openModal, settings, today }) {
   const [date, setDate] = useState(today);
+  const [touched, setTouched] = useState(false);
+  useEffect(() => { if (!touched) setDate(today); }, [today, touched]);
   const rooms = settings.rooms?.length ? settings.rooms : ROOMS;
   const periods = getPeriods(settings);
   const dayReservations = data.reservations
@@ -1006,7 +1095,7 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
       title="특별실 예약현황판"
       action={(
         <span className="head-actions">
-          <input type="date" className="date-input" value={date} onChange={(e) => setDate(e.target.value)} aria-label="예약 날짜" />
+          <input type="date" className="date-input" value={date} onChange={(e) => { setTouched(true); setDate(e.target.value); }} aria-label="예약 날짜" />
           <button type="button" className="btn btn-small" onClick={() => openModal('reservations', null, { date })}>예약하기</button>
         </span>
       )}
@@ -1025,7 +1114,7 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
                     onClick={() => openModal('reservations', r)}>
                     {reservationLabel(r, periods)} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
                   </button>
-                  <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => actions.deleteItem('reservations', r.id)}>×</button>
+                  <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => confirmDelete(actions, 'reservations', r.id, '예약')}>×</button>
                 </span>
               ))}
             </div>
@@ -1051,7 +1140,7 @@ function MeetingsPanel({ data, actions, openModal }) {
             <span className="row-side">{formatKoreanDate(m.date)}{m.done ? '' : ' · 예정'}</span>
             <span className="head-actions">
               <button type="button" className="btn btn-mini" onClick={() => openModal('meetings', m)}>수정</button>
-              <button type="button" className="btn btn-mini" onClick={() => actions.deleteItem('meetings', m.id)}>삭제</button>
+              <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'meetings', m.id, '회의록')}>삭제</button>
             </span>
           </div>
           {m.agenda && <p><span className="label">안건</span> {m.agenda}</p>}
@@ -1102,7 +1191,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     periods: getPeriods(s).map((pd) => ({ ...pd })),
     admins: (s.admins || []).map((a) => ({ ...a })),
     members: (data.members || []).map((m) => ({
-      name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher',
+      name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher', classId: m.classId || '',
     })),
     publicData: {
       showWeather: true, showAir: true, showMeal: true,
@@ -1112,7 +1201,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
   }));
   const [folders, setFolders] = useState(() => [...(data.driveFolders || [])]
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
-    .map((f) => ({ id: f.id, name: f.name, url: f.url })));
+    .map((f) => ({ id: f.id, name: f.name, url: f.url, manual: f.manual, origName: f.name, origUrl: f.url })));
   const [error, setError] = useState('');
   const [importText, setImportText] = useState('');
   const [qrUrl, setQrUrl] = useState('');
@@ -1173,7 +1262,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     const classes = draft.classes.filter((c) => c.label.trim());
     const rooms = draft.rooms.map((r) => r.trim()).filter(Boolean);
     const members = draft.members.filter((m) => m.email.trim() || m.name.trim())
-      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role }));
+      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role, ...(m.classId ? { classId: m.classId } : {}) }));
     const admins = members.filter((m) => m.role === 'admin')
       .map((m) => ({ name: m.name, email: m.email }));
     const cleanFolders = folders.filter((f) => f.name.trim() || f.url.trim());
