@@ -126,7 +126,9 @@ export function useDashboard() {
         unsubs = [];
         setUser(u);
         setMember(null);
+        setAuthError('');
         if (!u) { setData(null); return; }
+        const stillCurrent = () => !cancelled && auth.currentUser?.uid === u.uid;
 
         // 허용 명단: members/{이메일}
         unsubs.push(onSnapshot(doc(db, 'members', u.email), (snap) => {
@@ -138,7 +140,7 @@ export function useDashboard() {
             setMember(null);
             setAuthError('허용 명단(members)에 등록되지 않은 계정이에요. 관리자에게 등록을 요청해 주세요.');
           }
-        }, (e) => setAuthError(`명단 확인 실패: ${e.message}`)));
+        }, (e) => { if (stillCurrent()) setAuthError(`명단 확인 실패: ${e.message}`); }));
 
         const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS), publicData: null };
         COLLECTIONS.forEach((name) => {
@@ -147,7 +149,7 @@ export function useDashboard() {
             if (cancelled) return;
             next[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
             setData({ ...next });
-          }, (e) => setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`)));
+          }, (e) => { if (stillCurrent()) setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`); }));
         });
         unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
           if (cancelled) return;
