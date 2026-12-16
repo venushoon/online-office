@@ -192,6 +192,17 @@ export function useDashboard() {
     }
   }, []);
 
+  const getDriveAccessToken = useCallback(async () => {
+    const { auth } = await loadFirebase();
+    const { GoogleAuthProvider, signInWithPopup } = await import('firebase/auth');
+    const provider = new GoogleAuthProvider();
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) throw new Error('드라이브 권한을 받지 못했어요.');
+    return credential.accessToken;
+  }, []);
+
   const signOut = useCallback(async () => {
     const { auth } = await loadFirebase();
     const { signOut: fbSignOut } = await import('firebase/auth');
@@ -328,5 +339,5 @@ export function useDashboard() {
     },
   };
 
-  return { mode, user, member, data, actions, authError, storageError, signIn, signOut };
+  return { mode, user, member, data, actions, authError, storageError, signIn, signOut, getDriveAccessToken };
 }

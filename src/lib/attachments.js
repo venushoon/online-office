@@ -130,3 +130,32 @@ export function linkToAttachment(rawUrl, rawName) {
     size: 0,
   };
 }
+
+// 공유드라이브 자동 업로드: 로그인한 선생님 계정 권한으로 폴더에 올리고 링크 첨부로 바꾼다
+export function driveFolderId(raw) {
+  const text = (raw || '').trim();
+  const match = text.match(/folders\/([A-Za-z0-9_-]+)/) || text.match(/[?&]id=([A-Za-z0-9_-]+)/);
+  return match ? match[1] : text;
+}
+
+export async function uploadAttachmentToDrive(attachment, folderId, accessToken) {
+  const blob = await (await fetch(attachment.dataUrl)).blob();
+  const metadata = { name: attachment.name, parents: [folderId] };
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append('file', blob, attachment.name);
+  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+    body: form,
+  });
+  if (!res.ok) throw new Error(`공유드라이브 업로드에 실패했어요 (${res.status}). 폴더 권한을 확인해 주세요.`);
+  const file = await res.json();
+  return {
+    id: attachment.id,
+    kind: 'link',
+    name: attachment.name,
+    url: file.webViewLink || `https://drive.google.com/file/d/${file.id}/view`,
+    size: 0,
+  };
+}

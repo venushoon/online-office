@@ -8,7 +8,7 @@ import {
 } from './lib/date.js';
 import {
   MAX_PHOTOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
-  formatBytes, attachmentsBytes, validateAttachments,
+  formatBytes, attachmentsBytes, validateAttachments, driveFolderId, uploadAttachmentToDrive,
   compressPhoto, fileToAttachment, linkToAttachment,
 } from './lib/attachments.js';
 
@@ -158,12 +158,21 @@ function AttachmentList({ attachments, compact = false }) {
   );
 }
 
-function AttachmentPicker({ attachments, onChange }) {
+function AttachmentPicker({ attachments, onChange, settings, getDriveAccessToken }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkName, setLinkName] = useState('');
+
+  const maybeUploadToDrive = async (list) => {
+    const folderId = driveFolderId(settings?.attachmentFolder || '');
+    if (!folderId || !getDriveAccessToken) return list;
+    const token = await getDriveAccessToken();
+    const out = [];
+    for (const a of list) out.push(a.dataUrl ? await uploadAttachmentToDrive(a, folderId, token) : a);
+    return out;
+  };
 
   const addAttachments = (next) => {
     const merged = [...attachments, ...next];
@@ -185,7 +194,7 @@ function AttachmentPicker({ attachments, onChange }) {
       const compressed = [];
       for (const file of files.slice(0, room)) compressed.push(await compressPhoto(file));
       if (files.length > room) setError(`사진은 ${MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.`);
-      addAttachments(compressed);
+      addAttachments(await maybeUploadToDrive(compressed));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -201,7 +210,7 @@ function AttachmentPicker({ attachments, onChange }) {
     try {
       const converted = [];
       for (const file of files) converted.push(await fileToAttachment(file));
-      addAttachments(converted);
+      addAttachments(await maybeUploadToDrive(converted));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -411,7 +420,7 @@ function PublicDataBar({ publicData, settings, today }) {
 
 
 export default function App() {
-  const { mode, user, member, data, actions, authError, storageError, signIn, signOut } = useDashboard();
+  const { mode, user, member, data, actions, authError, storageError, signIn, signOut, getDriveAccessToken } = useDashboard();
   const [today, setToday] = useState(todayISO());
   useEffect(() => {
     const id = setInterval(() => setToday(todayISO()), 60000);
@@ -531,7 +540,7 @@ export default function App() {
       {modal && (
         <ItemModal
           modal={modal} data={data} actions={actions} settings={settings}
-          classes={classes} today={today} onClose={() => setModal(null)}
+          classes={classes} today={today} getDriveAccessToken={mode === 'firebase' ? getDriveAccessToken : null} onClose={() => setModal(null)}
         />
       )}
       {settingsOpen && isAdmin && (
@@ -574,7 +583,7 @@ const MODAL_TITLES = {
 };
 
 /* 추가·수정 입력 모달 (전 패널 공통) */
-function ItemModal({ modal, data, actions, settings, classes, today, onClose }) {
+function ItemModal({ modal, data, actions, settings, classes, today, getDriveAccessToken, onClose }) {
   const { kind, item } = modal;
   const editing = Boolean(item);
   const [form, setForm] = useState(() => ({
@@ -669,6 +678,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
           defaultEventView: draft.defaultEventView,
           useClassCheck: draft.useClassCheck,
           classes, rooms, periods,
+          attachmentFolder: draft.attachmentFolder.trim(),
           admins,
           adminEmails: admins.map((a) => a.email).filter(Boolean),
           publicData: {
@@ -775,7 +785,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, onClose }) 
           <input value={form.purpose} placeholder="용도 (선택)" onChange={(e) => set({ purpose: e.target.value })} />
         </>)}
         {hasAttachments && (
-          <AttachmentPicker attachments={form.attachments} onChange={(attachments) => set({ attachments })} />
+          <AttachmentPicker attachments={form.attachments} settings={settings} getDriveAccessToken={getDriveAccessToken} onChange={(attachments) => set({ attachments })} />
         )}
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
@@ -1190,6 +1200,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     rooms: [...(s.rooms?.length ? s.rooms : ROOMS)],
     periods: getPeriods(s).map((pd) => ({ ...pd })),
     admins: (s.admins || []).map((a) => ({ ...a })),
+    attachmentFolder: s.attachmentFolder || '',
     members: (data.members || []).map((m) => ({
       name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher', classId: m.classId || '',
     })),
@@ -1443,6 +1454,11 @@ function SettingsModal({ data, actions, mode, onClose }) {
           <button type="button" className="btn btn-small settings-add"
             onClick={() => setFolders([...folders, { id: null, name: '', url: '' }])}>폴더 추가</button>
           <p className="hint">하단에는 앞의 4개 폴더가 보여요. 여기서 고친 폴더는 자동 동기화가 덮어쓰지 않아요.</p>
+          <label className="field-label">첨부 자동 업로드 폴더 (공유드라이브 폴더 링크, 선택)
+            <input value={draft.attachmentFolder} placeholder="비워 두면 첨부가 문서에 직접 저장돼요"
+              onChange={(e) => set({ attachmentFolder: e.target.value })} />
+          </label>
+          <p className="hint">지정하면 사진·파일 첨부가 이 폴더에 자동으로 올라가고 링크로 붙어요. 선생님 계정에 폴더 편집 권한이 있어야 해요.</p>
         </fieldset>
           </>)}
         </div>
