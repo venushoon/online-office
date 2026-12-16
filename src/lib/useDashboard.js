@@ -114,6 +114,7 @@ export function useDashboard() {
   useEffect(() => {
     if (mode !== 'firebase') return undefined;
     let unsubs = [];
+    let unsubAuthRef = null;
     let cancelled = false;
 
     (async () => {
@@ -172,10 +173,10 @@ export function useDashboard() {
           setData({ ...next });
         }, () => { /* 동기화 문서가 아직 없을 수 있음 */ }));
       });
-      unsubs.push(unsubAuth);
+      unsubAuthRef = unsubAuth;
     })();
 
-    return () => { cancelled = true; unsubs.forEach((fn) => fn()); };
+    return () => { cancelled = true; unsubs.forEach((fn) => fn()); unsubAuthRef?.(); };
   }, [mode]);
 
   const signIn = useCallback(async () => {
@@ -183,7 +184,8 @@ export function useDashboard() {
     const { signInWithPopup } = await import('firebase/auth');
     try {
       setAuthError('');
-      await signInWithPopup(auth, googleProvider);
+      const result = await signInWithPopup(auth, googleProvider);
+      setUser(result.user);
     } catch (e) {
       setAuthError(friendlyAuthError(e));
     }
@@ -193,6 +195,10 @@ export function useDashboard() {
     const { auth } = await loadFirebase();
     const { signOut: fbSignOut } = await import('firebase/auth');
     await fbSignOut(auth);
+    setUser(null);
+    setMember(null);
+    setData(null);
+    setAuthError('');
   }, []);
 
   // ---- 쓰기 동작 (데모/Firestore 공통 인터페이스) ----
