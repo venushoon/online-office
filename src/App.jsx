@@ -1100,6 +1100,9 @@ function SettingsModal({ data, actions, mode, onClose }) {
     rooms: [...(s.rooms?.length ? s.rooms : ROOMS)],
     periods: getPeriods(s).map((pd) => ({ ...pd })),
     admins: (s.admins || []).map((a) => ({ ...a })),
+    members: (data.members || []).map((m) => ({
+      name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher',
+    })),
     publicData: {
       showWeather: true, showAir: true, showMeal: true,
       regionName: '', gridX: '', gridY: '', uvAreaNo: '', educationOfficeCode: '', schoolCode: '',
@@ -1110,6 +1113,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     .map((f) => ({ id: f.id, name: f.name, url: f.url })));
   const [error, setError] = useState('');
+  const [importText, setImportText] = useState('');
   const [saving, setSaving] = useState(false);
   // 큰 목록별 접기: 처음 열면 첫 묶음만 펼침
   const [openGroup, setOpenGroup] = useState('school');
@@ -1131,12 +1135,41 @@ function SettingsModal({ data, actions, mode, onClose }) {
     return next;
   };
 
+  const parseMembers = (text) => text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    .filter((line) => !/^이름\s*[,	]/.test(line))
+    .map((line) => {
+      const parts = line.split(/[,	;]/).map((p) => p.trim());
+      const email = parts.find((p) => p.includes('@')) || '';
+      const name = parts.find((p) => p && !p.includes('@') && !/^(admin|teacher|관리자|교직원)$/i.test(p)) || '';
+      const role = parts.some((p) => /^(admin|관리자)$/i.test(p)) ? 'admin' : 'teacher';
+      return { name, email: email.toLowerCase(), role };
+    }).filter((m) => m.email);
+  const applyImport = (text) => {
+    const imported = parseMembers(text);
+    if (!imported.length) { setError('가져올 명단이 없어요. 이름,이메일,권한 형식으로 넣어 주세요.'); return; }
+    const merged = new Map(draft.members.filter((m) => m.email.trim()).map((m) => [m.email.trim().toLowerCase(), m]));
+    imported.forEach((m) => merged.set(m.email, m));
+    set({ members: [...merged.values()] });
+    setImportText('');
+    setError('');
+  };
+  const exportMembers = () => {
+    const csv = '이름,이메일,권한\n' + draft.members.filter((m) => m.email.trim())
+      .map((m) => `${m.name},${m.email},${m.role}`).join('\n');
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = '온라인교무실-교직원명단.csv'; a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const save = async (e) => {
     e.preventDefault();
     const classes = draft.classes.filter((c) => c.label.trim());
     const rooms = draft.rooms.map((r) => r.trim()).filter(Boolean);
-    const admins = draft.admins.filter((a) => a.email.trim() || a.name.trim())
-      .map((a) => ({ name: a.name.trim(), email: a.email.trim() }));
+    const members = draft.members.filter((m) => m.email.trim() || m.name.trim())
+      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role }));
+    const admins = members.filter((m) => m.role === 'admin')
+      .map((m) => ({ name: m.name, email: m.email }));
     const cleanFolders = folders.filter((f) => f.name.trim() || f.url.trim());
     if (!draft.schoolName.trim()) { setError('학교 이름을 입력해 주세요.'); return; }
     if (draft.useClassCheck && classes.length === 0) { setError('학급을 하나 이상 입력해 주세요.'); return; }
@@ -1154,6 +1187,13 @@ function SettingsModal({ data, actions, mode, onClose }) {
     if (periods.some((pd, i) => i > 0 && pd.start < periods[i - 1].end)) {
       setError('시정표 교시 시각이 겹치거나 순서가 맞지 않아요.'); return;
     }
+    if (members.some((m) => !m.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email))) {
+      setError('교직원 명단의 이름과 이메일을 확인해 주세요.'); return;
+    }
+    if (new Set(members.map((m) => m.email)).size !== members.length) {
+      setError('교직원 명단에 같은 이메일이 겹쳐요.'); return;
+    }
+    if (admins.length === 0) { setError('관리자가 한 명 이상 있어야 해요.'); return; }
     if (cleanFolders.some((f) => !f.name.trim() || !/^https?:\/\/.+/.test(f.url.trim()))) {
       setError('폴더 이름과 http(s)로 시작하는 링크를 입력해 주세요.'); return;
     }
@@ -1176,6 +1216,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
           uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
         },
       });
+      await actions.saveMembers(members);
       // 폴더: 삭제된 것 지우고, 기존 수정, 새 폴더 추가 (manual 표시로 동기화가 덮지 않음)
       const keepIds = new Set(cleanFolders.map((f) => f.id).filter(Boolean));
       for (const old of data.driveFolders || []) {
@@ -1387,28 +1428,45 @@ function SettingsModal({ data, actions, mode, onClose }) {
         </div>
 
         <div className="settings-group">
-          {groupHead('admin', '관리자 · 동기화')}
+          {groupHead('admin', '교직원 · 동기화')}
           {openGroup === 'admin' && (<>
         <fieldset>
-          <legend>관리자 명단</legend>
+          <legend>교직원 명단</legend>
           <p className="hint settings-note">
-            이 명단은 설정 메뉴에 들어갈 수 있는 사람만 정해요.
-            할일·안내·공문·공지·예약은 교직원 누구나 입력하고 수정할 수 있어요.
+            여기에 등록된 이메일만 로그인해서 볼 수 있어요. 학교 계정을 권해요.
+            관리자는 설정 메뉴까지 열 수 있고, 교직원은 할일·공지·예약 등을 입력할 수 있어요.
           </p>
-          {draft.admins.map((a, i) => (
-            <div className="settings-row" key={`admin-${i}`}>
+          {draft.members.map((m, i) => (
+            <div className="settings-row" key={`member-${i}`}>
               <span className="settings-folder-inputs">
-                <input value={a.name} placeholder="이름" aria-label="관리자 이름"
-                  onChange={(e) => set({ admins: draft.admins.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
-                <input value={a.email} placeholder="학교 계정 이메일" aria-label="관리자 이메일"
-                  onChange={(e) => set({ admins: draft.admins.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)) })} />
+                <input value={m.name} placeholder="이름" aria-label="교직원 이름"
+                  onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+                <input value={m.email} placeholder="학교 계정 이메일" aria-label="교직원 이메일"
+                  onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)) })} />
+                <select value={m.role} aria-label="권한"
+                  onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })}>
+                  <option value="teacher">교직원</option>
+                  <option value="admin">관리자</option>
+                </select>
               </span>
               <button type="button" className="btn btn-mini"
-                onClick={() => set({ admins: draft.admins.filter((_, j) => j !== i) })}>삭제</button>
+                onClick={() => set({ members: draft.members.filter((_, j) => j !== i) })}>삭제</button>
             </div>
           ))}
           <button type="button" className="btn btn-small settings-add"
-            onClick={() => set({ admins: [...draft.admins, { name: '', email: '' }] })}>관리자 추가</button>
+            onClick={() => set({ members: [...draft.members, { name: '', email: '', role: 'teacher' }] })}>교직원 추가</button>
+          <p className="hint settings-note">일괄 가져오기: 한 줄에 이름,이메일,권한(admin 또는 teacher). 엑셀에서 복사한 표도 붙여넣을 수 있어요. 같은 이메일은 새 값으로 교체돼요.</p>
+          <textarea value={importText} rows={4} placeholder={'홍길동,hong@school.kr,teacher\n김영희,kim@school.kr,admin'}
+            aria-label="교직원 명단 일괄 가져오기" onChange={(e) => setImportText(e.target.value)} />
+          <div className="settings-row">
+            <button type="button" className="btn btn-small" onClick={() => applyImport(importText)}>붙여넣은 명단 가져오기</button>
+            <label className="btn btn-small">
+              CSV 파일 가져오기
+              <input type="file" accept=".csv,.txt,text/csv,text/plain" hidden
+                onChange={async (e) => { const f = e.target.files?.[0]; if (f) applyImport(await f.text()); e.target.value = ''; }} />
+            </label>
+            <button type="button" className="btn btn-small" onClick={exportMembers}>CSV 내보내기</button>
+          </div>
         </fieldset>
 
         <fieldset>

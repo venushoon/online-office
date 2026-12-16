@@ -4,7 +4,7 @@ import { makeSeed, DEFAULT_SETTINGS, DEFAULT_PERIODS } from './seed.js';
 import { uid } from './date.js';
 
 const STORAGE_KEY = 'online-office-demo-v1';
-const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reservations', 'meetings', 'driveFolders'];
+const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reservations', 'meetings', 'driveFolders', 'members'];
 
 function friendlyAuthError(error) {
   const code = error?.code || '';
@@ -258,6 +258,22 @@ export function useDashboard() {
         await fsWrite(async ({ doc, setDoc, deleteField }, db) => {
           await setDoc(doc(db, 'settings', 'app'),
             { ...patch, reservationUnitMinutes: deleteField() }, { merge: true });
+        });
+      }
+    },
+    async saveMembers(members) {
+      if (mode === 'demo') {
+        mutateDemo((d) => { d.members = members.map((m) => ({ id: m.email, ...m })); return d; });
+      } else {
+        await fsWrite(async ({ collection, doc, getDocs, setDoc, deleteDoc }, db) => {
+          const snap = await getDocs(collection(db, 'members'));
+          const keep = new Set(members.map((m) => m.email));
+          for (const old of snap.docs) {
+            if (!keep.has(old.id)) await deleteDoc(doc(db, 'members', old.id));
+          }
+          for (const m of members) {
+            await setDoc(doc(db, 'members', m.email), { name: m.name, role: m.role });
+          }
         });
       }
     },
