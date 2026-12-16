@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import { useDashboard } from './lib/useDashboard.js';
 import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
@@ -1114,6 +1115,11 @@ function SettingsModal({ data, actions, mode, onClose }) {
     .map((f) => ({ id: f.id, name: f.name, url: f.url })));
   const [error, setError] = useState('');
   const [importText, setImportText] = useState('');
+  const [qrUrl, setQrUrl] = useState('');
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    QRCode.toDataURL(window.location.href, { width: 220, margin: 1 }).then(setQrUrl).catch(() => {});
+  }, []);
   const [saving, setSaving] = useState(false);
   // 큰 목록별 접기: 처음 열면 첫 묶음만 펼침
   const [openGroup, setOpenGroup] = useState('school');
@@ -1246,6 +1252,20 @@ function SettingsModal({ data, actions, mode, onClose }) {
   return (
     <Modal title="설정" onClose={onClose} wide>
       <form className="modal-form settings-form" onSubmit={save}>
+        <fieldset>
+          <legend>선생님께 알리기</legend>
+          <div className="settings-share">
+            {qrUrl && <img src={qrUrl} alt="온라인교무실 접속 QR" width="132" height="132" />}
+            <div>
+              <p className="hint settings-note">휴대폰 카메라로 QR을 찍으면 바로 열려요. 열린 뒤 공유 메뉴에서 홈 화면에 추가하면 앱처럼 쓸 수 있어요.</p>
+              <p className="settings-share-url">{window.location.href}</p>
+              <button type="button" className="btn btn-small" onClick={async () => {
+                await navigator.clipboard.writeText(window.location.href);
+                setCopied(true);
+              }}>{copied ? '복사됐어요' : '주소 복사'}</button>
+            </div>
+          </div>
+        </fieldset>
         <div className="settings-group">
           {groupHead('school', '학교 · 학급')}
           {openGroup === 'school' && (<>

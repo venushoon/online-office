@@ -706,3 +706,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   background: #fff; border: 1px solid var(--line); border-radius: 4px;
   padding: 0 5px; font-size: 12px; color: var(--ink); overflow-wrap: anywhere;
 }
+.settings-share { display: flex; gap: 16px; align-items: center; }
+.settings-share img { border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.settings-share-url { margin: 8px 0; font-size: 13px; word-break: break-all; }
+@media (max-width: 560px) { .settings-share { flex-direction: column; align-items: flex-start; } }
