@@ -182,15 +182,9 @@ export function useDashboard() {
 
   const signIn = useCallback(async () => {
     const { auth, googleProvider } = await loadFirebase();
-    const { signInWithPopup, signInWithRedirect } = await import('firebase/auth');
+    const { signInWithPopup } = await import('firebase/auth');
     try {
       setAuthError('');
-      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-        || (navigator.maxTouchPoints > 1 && window.innerWidth < 900);
-      if (isMobile) {
-        await signInWithRedirect(auth, googleProvider);
-        return;
-      }
       const result = await signInWithPopup(auth, googleProvider);
       setUser(result.user);
     } catch (e) {
