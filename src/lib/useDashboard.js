@@ -119,7 +119,8 @@ export function useDashboard() {
 
     (async () => {
       const { auth, db } = await loadFirebase();
-      const { onAuthStateChanged } = await import('firebase/auth');
+      const { onAuthStateChanged, getRedirectResult } = await import('firebase/auth');
+      getRedirectResult(auth).catch((e) => setAuthError(friendlyAuthError(e)));
       const { collection, doc, onSnapshot } = await import('firebase/firestore');
 
       const unsubAuth = onAuthStateChanged(auth, (u) => {
@@ -181,9 +182,15 @@ export function useDashboard() {
 
   const signIn = useCallback(async () => {
     const { auth, googleProvider } = await loadFirebase();
-    const { signInWithPopup } = await import('firebase/auth');
+    const { signInWithPopup, signInWithRedirect } = await import('firebase/auth');
     try {
       setAuthError('');
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+        || (navigator.maxTouchPoints > 1 && window.innerWidth < 900);
+      if (isMobile) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
       const result = await signInWithPopup(auth, googleProvider);
       setUser(result.user);
     } catch (e) {
