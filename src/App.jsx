@@ -517,7 +517,7 @@ export default function App() {
   const openModal = (kind, item = null, extra = {}) => setModal({ kind, item, ...extra });
   // 확인 표시: 실연동은 로그인 계정, 데모는 보기 전환에 따른 예시 계정
   const who = {
-    me: mode === 'firebase' ? member.email : (demoAdmin ? 'admin@demo' : 'me@demo'),
+    me: mode === 'firebase' ? user.email : (demoAdmin ? 'admin@demo' : 'me@demo'),
     roster: mode === 'firebase' ? (data.members || []) : (data.members?.length ? data.members : DEMO_MEMBERS),
     isAdmin,
   };
