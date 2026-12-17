@@ -603,6 +603,7 @@ function doPost(e) {
     if (bytes.length > 20 * 1024 * 1024) throw new Error('20MB를 넘는 파일은 첨부할 수 없어요.');
     var blob = Utilities.newBlob(bytes, body.type || match[1], body.name || '첨부');
     var file = DriveApp.getFolderById(body.folderId).createFile(blob);
+    try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
     return ContentService.createTextOutput(JSON.stringify({ ok: true, url: file.getUrl() }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
