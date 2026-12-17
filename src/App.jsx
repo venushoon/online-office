@@ -71,7 +71,7 @@ function Panel({ title, badge, children, action, className = '' }) {
   );
 }
 function confirmDelete(actions, collection, id, label = '이 항목') {
-  if (window.confirm(`${label}을(를) 삭제할까요?`)) actions.deleteItem(collection, id);
+  if (window.confirm(`${label} 삭제할까요?`)) actions.deleteItem(collection, id);
 }
 /* ---------- 첨부 (사진·파일·링크) ---------- */
 function AttachmentList({ attachments, compact = false }) {
@@ -555,17 +555,15 @@ export default function App() {
 
 /* ---------- 모달 공통 ---------- */
 function Modal({ title, onClose, children, wide = false }) {
-  const downOnBackdrop = useRef(false);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { downOnBackdrop.current = e.target === e.currentTarget; }} onClick={(e) => { if (downOnBackdrop.current && e.target === e.currentTarget) onClose(); }}>
+    <div className="modal-backdrop" role="presentation">
       <div
         className={`modal${wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}
-        onClick={(e) => e.stopPropagation()}
       >
         <header className="modal-head">
           <h2>{title}</h2>
@@ -662,39 +660,8 @@ function ItemModal({ modal, data, actions, settings, classes, today, getDriveAcc
     }
     setError(''); setSaving(true);
     try {
-      const folderPayloads = cleanFolders.map((f, index) => {
-        const changed = !f.id || f.name.trim() !== f.origName || f.url.trim() !== f.origUrl;
-        return {
-          id: f.id || null,
-          data: {
-            name: f.name.trim(), url: f.url.trim(), order: String(index + 1),
-            ...(changed ? { manual: 'true' } : (f.manual ? { manual: f.manual } : {})),
-          },
-        };
-      });
-      await actions.saveAllSettings({
-        settings: {
-          schoolName: draft.schoolName.trim(),
-          defaultEventView: draft.defaultEventView,
-          useClassCheck: draft.useClassCheck,
-          classes, rooms, periods,
-          attachmentFolder: draft.attachmentFolder.trim(),
-          admins,
-          adminEmails: admins.map((a) => a.email).filter(Boolean),
-          publicData: {
-            ...draft.publicData,
-            regionName: draft.publicData.regionName.trim(),
-            gridX: String(draft.publicData.gridX).trim(),
-            gridY: String(draft.publicData.gridY).trim(),
-            educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
-            schoolCode: draft.publicData.schoolCode.trim(),
-            uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
-          },
-        },
-        members,
-        folders: folderPayloads,
-        oldFolderIds: (data.driveFolders || []).map((f) => f.id),
-      });
+      if (editing) await actions.updateItem(kind, item.id, payload);
+      else await actions.addItem(kind, payload);
       onClose();
     } catch (err) {
       setError(`저장하지 못했어요: ${err.message}`);
@@ -887,7 +854,8 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
   const weekRows = week.filter((date, i) => i < 5 || (byDate[date] || []).length > 0);
   const monthLabel = `${Number(anchor.slice(0, 4))}년 ${Number(anchor.slice(5, 7))}월`;
   const overdue = [
-    ...tasks.filter((t) => t.dueDate < today).map((t) => ({ kind: 'task', ...t })),
+    ...tasks.filter((t) => t.dueDate < today
+      && !(settings.useClassCheck && classes.every((c) => t.submissions?.[c.id]))).map((t) => ({ kind: 'task', ...t })),
     ...documents.filter((d) => d.dueDate < today).map((d) => ({ kind: 'document', ...d })),
   ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const moveAnchor = (dir) => {
@@ -974,8 +942,9 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
       )}
     >
       {overdue.length > 0 && (
-        <div className="overdue-strip">
-          <strong>마감 지남 {overdue.length}건</strong>
+        <details className="overdue-strip">
+          <summary>마감 지남 {overdue.length}건</summary>
+          <div className="overdue-list">
           {overdue.map((item) => (
             <span key={`${item.kind}-${item.id}`} className="overdue-item">
               <button type="button" className="overdue-title" onClick={() => openModal(item.kind === 'task' ? 'tasks' : 'documents', item)}>
@@ -984,7 +953,8 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
               <button type="button" className="item-action" onClick={() => confirmDelete(actions, item.kind === 'task' ? 'tasks' : 'documents', item.id)}>삭제</button>
             </span>
           ))}
-        </div>
+          </div>
+        </details>
       )}
       <div className="events-body">
         {eventMode === 'week' ? (
@@ -1305,37 +1275,42 @@ function SettingsModal({ data, actions, mode, onClose }) {
     }
     setError(''); setSaving(true);
     try {
-      await actions.saveSettings({
-        schoolName: draft.schoolName.trim(),
-        defaultEventView: draft.defaultEventView,
-        useClassCheck: draft.useClassCheck,
-        classes, rooms, periods,
-        admins,
-        adminEmails: admins.map((a) => a.email).filter(Boolean),
-        publicData: {
-          ...draft.publicData,
-          regionName: draft.publicData.regionName.trim(),
-          gridX: String(draft.publicData.gridX).trim(),
-          gridY: String(draft.publicData.gridY).trim(),
-          educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
-          schoolCode: draft.publicData.schoolCode.trim(),
-          uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
-        },
+      const folderPayloads = cleanFolders.map((f, index) => {
+        const changed = !f.id || f.name.trim() !== f.origName || f.url.trim() !== f.origUrl;
+        return {
+          id: f.id || null,
+          data: {
+            name: f.name.trim(), url: f.url.trim(), order: String(index + 1),
+            ...(changed ? { manual: 'true' } : (f.manual ? { manual: f.manual } : {})),
+          },
+        };
       });
-      await actions.saveMembers(members);
-      // 폴더: 삭제된 것 지우고, 기존 수정, 새 폴더 추가 (manual 표시로 동기화가 덮지 않음)
-      const keepIds = new Set(cleanFolders.map((f) => f.id).filter(Boolean));
-      for (const old of data.driveFolders || []) {
-        if (!keepIds.has(old.id)) await actions.deleteItem('driveFolders', old.id);
-      }
-      for (const [index, f] of cleanFolders.entries()) {
-        const payload = { name: f.name.trim(), url: f.url.trim(), order: String(index + 1), manual: 'true' };
-        if (f.id) await actions.updateItem('driveFolders', f.id, payload);
-        else await actions.addItem('driveFolders', payload);
-      }
+      await actions.saveAllSettings({
+        settings: {
+          schoolName: draft.schoolName.trim(),
+          defaultEventView: draft.defaultEventView,
+          useClassCheck: draft.useClassCheck,
+          classes, rooms, periods,
+          attachmentFolder: draft.attachmentFolder.trim(),
+          admins,
+          adminEmails: admins.map((a) => a.email).filter(Boolean),
+          publicData: {
+            ...draft.publicData,
+            regionName: draft.publicData.regionName.trim(),
+            gridX: String(draft.publicData.gridX).trim(),
+            gridY: String(draft.publicData.gridY).trim(),
+            educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
+            schoolCode: draft.publicData.schoolCode.trim(),
+            uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
+          },
+        },
+        members,
+        folders: folderPayloads,
+        oldFolderIds: (data.driveFolders || []).map((f) => f.id),
+      });
       onClose();
     } catch (err) {
-      setError(`저장 실패: ${err.message}`);
+      setError(`저장하지 못했어요: ${err.message}`);
       setSaving(false);
     }
   };
