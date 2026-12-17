@@ -1,0 +1,30 @@
+name: Deploy to GitHub Pages on merge
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+jobs:
+  build_and_deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npm run build
+      - name: Publish dist to gh-pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --depth=1 origin gh-pages
+          git worktree add ../pages FETCH_HEAD
+          cp -R dist/. ../pages/
+          touch ../pages/.nojekyll
+          cd ../pages
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -m "배포: ${GITHUB_SHA::7}"
+          git push origin HEAD:gh-pages
