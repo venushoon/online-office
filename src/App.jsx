@@ -583,7 +583,7 @@ function Modal({ title, onClose, children, wide = false }) {
 }
 
 const MODAL_TITLES = {
-  notices: '이달의 공지', tasks: '할일', documents: '공문 안내',
+  notices: '공지사항', tasks: '할일', documents: '공문 안내',
   trips: '출장', meetings: '회의록', reservations: '특별실 예약',
 };
 
@@ -816,10 +816,9 @@ function NoticesPanel({ data, actions, openModal }) {
     Number(b.pinned || false) - Number(a.pinned || false) || (b.date || '').localeCompare(a.date || ''));
   return (
     <Panel
-      className="panel-tasks" title="이달의 공지" badge="한 달 공지사항"
+      className="panel-tasks" title="공지사항"
       action={<button type="button" className="btn btn-small" onClick={() => openModal('notices')}>공지 추가</button>}
     >
-      <p className="hint panel-intro">한 달 동안 계속 확인하는 공지를 올려 두는 곳이에요. 날짜별 할일과 공문 안내는 오른쪽 학교 행사 화면에서 날짜와 함께 보여요.</p>
       {notices.map((n) => (
         <article key={n.id} className={`notice${n.pinned ? ' pinned' : ''}`}>
           <div className="notice-text">
@@ -955,7 +954,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
   return (
     <Panel
       className="panel-events" title="학교 행사"
-      badge={mode === 'demo' ? '행사명만 불러오기 · 예시' : `행사명만 불러오기 · 동기화 ${data.lastSync || '-'}`}
+      badge={mode === 'demo' ? '예시' : `동기화 ${data.lastSync || '-'}`}
       action={(
         <span className="head-actions">
           <span className="add-menu-wrap" ref={addMenuRef}>
@@ -970,7 +969,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
                   공문 안내<span>마감일 · 첨부</span>
                 </button>
                 <button type="button" role="menuitem" onClick={() => { setAddMenuOpen(false); openModal('notices'); }}>
-                  기타<span>이달의 공지 입력</span>
+                  기타<span>공지사항 입력</span>
                 </button>
               </span>
             )}
