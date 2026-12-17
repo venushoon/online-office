@@ -725,3 +725,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .overdue-list { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 6px; max-height: 120px; overflow-y: auto; }
 .overdue-strip { padding: 8px 12px; background: #fff4e5; border-bottom: 1px solid #f0d9b5; font-size: 13px; }
 .overdue-title { background: none; border: 0; cursor: pointer; font: inherit; color: #8a4b00; padding: 0; }
+.meeting-title { background: none; border: 0; cursor: pointer; font: inherit; font-weight: 700; padding: 0; text-align: left; }
+.agenda-row { display: grid; gap: 6px; }
+.agenda-detail { border-top: 1px solid var(--border, #ddd); padding: 8px 0; }

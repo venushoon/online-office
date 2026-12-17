@@ -521,7 +521,7 @@ export default function App() {
           />
         </div>
         <div className="board-trio">
-          <MeetingsPanel data={data} actions={actions} openModal={openModal} />
+          <MeetingsPanel data={data} actions={actions} openModal={openModal} settings={settings} />
           <RoomsPanel data={data} actions={actions} openModal={openModal} settings={settings} classes={classes} today={today} />
           <TripsPanel data={data} actions={actions} openModal={openModal} today={today} />
         </div>
@@ -590,6 +590,8 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
     startPeriodId: '', endPeriodId: '',
     classLabel: item?.classLabel || classes[0]?.label || '1학년', purpose: item?.purpose || '',
     attachments: item?.attachments || [],
+    agendaItems: item?.agendaItems?.length ? item.agendaItems.map((a) => ({ ...a }))
+      : [{ agenda: item?.agenda || '', decision: item?.decision || '' }],
   }));
   const periods = getPeriods(settings);
   const [error, setError] = useState('');
@@ -634,7 +636,14 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
     } else if (kind === 'trips') {
       payload = { name: form.name.trim(), reason: form.reason.trim(), place: form.place.trim(), time: form.time.trim(), date: form.date };
     } else if (kind === 'meetings') {
-      payload = { title: form.title.trim(), agenda: form.agenda.trim(), decision: form.decision.trim(), date: form.date, done: Boolean(form.decision.trim()) };
+      const agendaItems = form.agendaItems
+        .map((a) => ({ agenda: a.agenda.trim(), decision: a.decision.trim() }))
+        .filter((a) => a.agenda || a.decision);
+      payload = {
+        title: form.title.trim(), agendaItems,
+        agenda: agendaItems[0]?.agenda || '', decision: agendaItems.map((a) => a.decision).filter(Boolean).join(' / '),
+        date: form.date, done: agendaItems.some((a) => a.decision),
+      };
     } else if (kind === 'reservations') {
       const first = periods.find((pd) => pd.id === form.startPeriodId) || periods[0];
       const last = periods.find((pd) => pd.id === form.endPeriodId) || first;
@@ -713,8 +722,20 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
         </>)}
         {kind === 'meetings' && (<>
           <input autoFocus value={form.title} required placeholder="회의 이름" onChange={(e) => set({ title: e.target.value })} />
-          <input value={form.agenda} placeholder="안건" onChange={(e) => set({ agenda: e.target.value })} />
-          <input value={form.decision} placeholder="결정 사항 (회의 후 입력 가능)" onChange={(e) => set({ decision: e.target.value })} />
+          {form.agendaItems.map((a, i) => (
+            <div key={i} className="agenda-row">
+              <input value={a.agenda} placeholder={`안건 ${i + 1}`}
+                onChange={(e) => set({ agendaItems: form.agendaItems.map((x, j) => (j === i ? { ...x, agenda: e.target.value } : x)) })} />
+              <input value={a.decision} placeholder="결정 사항 (회의 후 입력 가능)"
+                onChange={(e) => set({ agendaItems: form.agendaItems.map((x, j) => (j === i ? { ...x, decision: e.target.value } : x)) })} />
+              {form.agendaItems.length > 1 && (
+                <button type="button" className="btn btn-mini"
+                  onClick={() => set({ agendaItems: form.agendaItems.filter((_, j) => j !== i) })}>안건 삭제</button>
+              )}
+            </div>
+          ))}
+          <button type="button" className="btn btn-small"
+            onClick={() => set({ agendaItems: [...form.agendaItems, { agenda: '', decision: '' }] })}>안건 추가</button>
           <label className="field-label">날짜
             <input type="date" value={form.date} required onChange={(e) => set({ date: e.target.value })} />
           </label>
@@ -1115,30 +1136,52 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
 }
 
 /* ---------- 회의록 ---------- */
-function MeetingsPanel({ data, actions, openModal }) {
+function MeetingsPanel({ data, actions, openModal, settings }) {
+  const [detail, setDetail] = useState(null);
   const meetings = [...data.meetings].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   return (
     <Panel
       title="회의록" badge="안건 · 결정"
-      action={<button type="button" className="btn btn-small" onClick={() => openModal('meetings')}>회의 추가</button>}
+      action={(
+        <span className="head-actions">
+          {settings?.meetingFolder && (
+            <a className="btn btn-small" href={settings.meetingFolder} target="_blank" rel="noreferrer">회의록 폴더 ↗</a>
+          )}
+          <button type="button" className="btn btn-small" onClick={() => openModal('meetings')}>회의 추가</button>
+        </span>
+      )}
     >
       {meetings.map((m) => (
         <article key={m.id} className="meeting">
           <div className="meeting-head">
-            <strong>{m.title}</strong>
+            <button type="button" className="meeting-title" onClick={() => setDetail(m)}>{m.title}</button>
             <span className="row-side">{formatKoreanDate(m.date)}{m.done ? '' : ' · 예정'}</span>
             <span className="head-actions">
               <button type="button" className="btn btn-mini" onClick={() => openModal('meetings', m)}>수정</button>
               <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'meetings', m.id, '회의록')}>삭제</button>
             </span>
           </div>
-          {m.agenda && <p><span className="label">안건</span> {m.agenda}</p>}
-          {m.decision
-            ? <p><span className="label decided">결정</span> {m.decision}</p>
-            : <p className="hint">결정 사항은 회의 후 기록해요.</p>}
+          <p className="hint">안건 {(m.agendaItems?.length || (m.agenda ? 1 : 0))}건 · 제목을 누르면 자세히 봐요.</p>
         </article>
       ))}
       {meetings.length === 0 && <p className="empty">등록된 회의가 없어요.</p>}
+      {detail && (
+        <Modal title={detail.title} onClose={() => setDetail(null)}>
+          <p className="hint">{formatKoreanDate(detail.date)}</p>
+          {(detail.agendaItems?.length ? detail.agendaItems : [{ agenda: detail.agenda, decision: detail.decision }])
+            .map((a, i) => (
+              <div key={i} className="agenda-detail">
+                <p><span className="label">안건 {i + 1}</span> {a.agenda || '—'}</p>
+                {a.decision
+                  ? <p><span className="label decided">결정</span> {a.decision}</p>
+                  : <p className="hint">결정 사항은 회의 후 기록해요.</p>}
+              </div>
+            ))}
+          {settings?.meetingFolder && (
+            <p><a href={settings.meetingFolder} target="_blank" rel="noreferrer">회의록 폴더에서 결과 보기 ↗</a></p>
+          )}
+        </Modal>
+      )}
     </Panel>
   );
 }
@@ -1181,6 +1224,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     admins: (s.admins || []).map((a) => ({ ...a })),
     attachmentFolder: s.attachmentFolder || '',
     uploadUrl: s.uploadUrl || '',
+    meetingFolder: s.meetingFolder || '',
     members: (data.members || []).map((m) => ({
       name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher', classId: m.classId || '',
     })),
@@ -1303,6 +1347,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
           classes, rooms, periods,
           attachmentFolder: draft.attachmentFolder.trim(),
           uploadUrl: draft.uploadUrl.trim(),
+          meetingFolder: draft.meetingFolder.trim(),
           admins,
           adminEmails: admins.map((a) => a.email).filter(Boolean),
           publicData: {
@@ -1450,6 +1495,10 @@ function SettingsModal({ data, actions, mode, onClose }) {
               onChange={(e) => set({ uploadUrl: e.target.value })} />
           </label>
           <p className="hint">업로드 주소와 첨부 폴더를 모두 지정하면 등록할 때 Apps Script가 폴더에 저장해요. 선생님은 추가 권한 동의가 필요 없어요.</p>
+          <label className="field-label">회의록 폴더 링크 (공유드라이브, 선택)
+            <input value={draft.meetingFolder} placeholder="회의록 패널에 폴더 버튼이 생겨요"
+              onChange={(e) => set({ meetingFolder: e.target.value })} />
+          </label>
         </fieldset>
           </>)}
         </div>
