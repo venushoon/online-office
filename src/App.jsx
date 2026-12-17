@@ -1161,7 +1161,6 @@ function MeetingsPanel({ data, actions, openModal, settings }) {
               <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'meetings', m.id, '회의록')}>삭제</button>
             </span>
           </div>
-          <p className="hint">안건 {(m.agendaItems?.length || (m.agenda ? 1 : 0))}건 · 제목을 누르면 자세히 봐요.</p>
         </article>
       ))}
       {meetings.length === 0 && <p className="empty">등록된 회의가 없어요.</p>}
