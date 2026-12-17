@@ -74,6 +74,10 @@ function confirmDelete(actions, collection, id, label = '이 항목') {
   if (window.confirm(`${label} 삭제할까요?`)) actions.deleteItem(collection, id);
 }
 /* ---------- 첨부 (사진·파일·링크) ---------- */
+function driveThumb(url) {
+  const m = String(url || '').match(/\/d\/([A-Za-z0-9_-]+)/);
+  return m ? `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1600` : '';
+}
 function AttachmentList({ attachments, compact = false }) {
   const [lightbox, setLightbox] = useState(null);
   useEffect(() => {
@@ -89,8 +93,8 @@ function AttachmentList({ attachments, compact = false }) {
       <div className="attachments compact">
         {attachments.map((a) => (
           <div key={a.id} className="attach-row">
-            {a.kind === 'photo' ? (
-              <button type="button" className="attach-file-link" title={`${a.name} 크게 보기`} onClick={() => setLightbox(a)}>
+            {a.kind === 'photo' || driveThumb(a.url) ? (
+              <button type="button" className="attach-file-link" title={`${a.name} 크게 보기`} onClick={() => setLightbox({ ...a, dataUrl: a.dataUrl || driveThumb(a.url) })}>
                 🖼 {a.name}
               </button>
             ) : a.kind === 'link' ? (
@@ -116,8 +120,8 @@ function AttachmentList({ attachments, compact = false }) {
       </div>
     );
   }
-  const photos = attachments.filter((a) => a.kind === 'photo');
-  const rest = attachments.filter((a) => a.kind !== 'photo');
+  const photos = attachments.filter((a) => a.kind === 'photo' || driveThumb(a.url));
+  const rest = attachments.filter((a) => !(a.kind === 'photo' || driveThumb(a.url)));
   return (
     <div className="attachments">
       {photos.length > 0 && (
@@ -125,9 +129,9 @@ function AttachmentList({ attachments, compact = false }) {
           {photos.map((a) => (
             <button
               key={a.id} type="button" className="attach-thumb"
-              title={`${a.name} 크게 보기`} onClick={() => setLightbox(a)}
+              title={`${a.name} 크게 보기`} onClick={() => setLightbox({ ...a, dataUrl: a.dataUrl || driveThumb(a.url) })}
             >
-              <img src={a.dataUrl} alt={a.name} loading="lazy" />
+              <img src={a.dataUrl || driveThumb(a.url)} alt={a.name} loading="lazy" />
             </button>
           ))}
         </div>
