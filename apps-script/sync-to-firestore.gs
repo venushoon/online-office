@@ -574,3 +574,39 @@ function fetchNeisMeal_(apiKey, officeCode, schoolCode, today) {
     .filter(Boolean);
   return { menu: menu, calories: lunch.CAL_INFO || '' };
 }
+
+// ---------- 첨부 업로드 (웹 앱) ----------
+// 배포: 배포 > 새 배포 > 웹 앱, 실행: 나, 액세스: 모든 사용자
+// 스크립트 속성 FIREBASE_API_KEY 필요 (웹 앱 apiKey, 공개 식별자)
+function doPost(e) {
+  try {
+    var body = JSON.parse(e.postData.contents);
+    var props = PropertiesService.getScriptProperties();
+    var apiKey = props.getProperty('FIREBASE_API_KEY');
+    var projectId = props.getProperty('FIREBASE_PROJECT_ID');
+    if (!apiKey || !projectId) throw new Error('스크립트 속성이 설정되지 않았어요.');
+    var lookup = UrlFetchApp.fetch(
+      'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + encodeURIComponent(apiKey),
+      { method: 'post', contentType: 'application/json',
+        payload: JSON.stringify({ idToken: body.idToken }), muteHttpExceptions: true });
+    var users = JSON.parse(lookup.getContentText()).users || [];
+    var email = users[0] && users[0].email;
+    if (!email) throw new Error('로그인을 확인할 수 없어요.');
+    var memberRes = UrlFetchApp.fetch(
+      'https://firestore.googleapis.com/v1/projects/' + projectId
+        + '/databases/(default)/documents/members/' + encodeURIComponent(email),
+      { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    if (memberRes.getResponseCode() !== 200) throw new Error('교직원 명단에 없는 계정이에요.');
+    var match = String(body.dataUrl || '').match(/^data:([^;,]+);base64,(.+)$/);
+    if (!match) throw new Error('첨부 형식이 맞지 않아요.');
+    var bytes = Utilities.base64Decode(match[2]);
+    if (bytes.length > 20 * 1024 * 1024) throw new Error('20MB를 넘는 파일은 첨부할 수 없어요.');
+    var blob = Utilities.newBlob(bytes, body.type || match[1], body.name || '첨부');
+    var file = DriveApp.getFolderById(body.folderId).createFile(blob);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, url: file.getUrl() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}

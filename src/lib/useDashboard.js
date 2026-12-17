@@ -203,6 +203,12 @@ export function useDashboard() {
     return credential.accessToken;
   }, []);
 
+  const getIdToken = useCallback(async () => {
+    const { auth } = await loadFirebase();
+    if (!auth.currentUser) throw new Error('로그인이 필요해요.');
+    return auth.currentUser.getIdToken();
+  }, []);
+
   const signOut = useCallback(async () => {
     const { auth } = await loadFirebase();
     const { signOut: fbSignOut } = await import('firebase/auth');
@@ -339,5 +345,5 @@ export function useDashboard() {
     },
   };
 
-  return { mode, user, member, data, actions, authError, storageError, signIn, signOut, getDriveAccessToken };
+  return { mode, user, member, data, actions, authError, storageError, signIn, signOut, getDriveAccessToken, getIdToken };
 }

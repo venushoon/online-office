@@ -159,3 +159,28 @@ export async function uploadAttachmentToDrive(attachment, folderId, accessToken)
     size: 0,
   };
 }
+
+export const MAX_DRIVE_FILE_BYTES = 20 * 1024 * 1024;
+
+export async function rawFileAttachment(file, kind) {
+  if (file.size > MAX_DRIVE_FILE_BYTES) {
+    throw new Error(`"${file.name}"은(는) ${formatBytes(file.size)}라 첨부할 수 없어요(${formatBytes(MAX_DRIVE_FILE_BYTES)} 이하만 가능).`);
+  }
+  return {
+    id: uid(), kind, name: file.name || '첨부', type: file.type || 'application/octet-stream',
+    size: file.size, dataUrl: await readAsDataUrl(file), pendingDrive: true,
+  };
+}
+
+export async function uploadViaAppsScript(attachment, uploadUrl, folderId, idToken) {
+  const res = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      idToken, folderId, name: attachment.name, type: attachment.type, dataUrl: attachment.dataUrl,
+    }),
+  });
+  const result = await res.json().catch(() => null);
+  if (!res.ok || !result?.ok) throw new Error(result?.error || `첨부 업로드에 실패했어요 (${res.status}).`);
+  return { id: attachment.id, kind: 'link', name: attachment.name, url: result.url, size: 0 };
+}
