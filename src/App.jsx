@@ -509,6 +509,15 @@ export default function App() {
         </div>
       </header>
 
+      {mode === 'firebase' && (() => {
+        const m = String(data.lastSync || '').match(/(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+        const now = new Date();
+        const stale = !m || (now - new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])) > 3 * 3600000;
+        const workTime = now.getDay() >= 1 && now.getDay() <= 5 && now.getHours() >= 7 && now.getHours() < 18;
+        return stale && workTime
+          ? <p className="error banner">행사 동기화가 3시간 넘게 안 됐어요. Apps Script 실행 기록을 확인해 주세요.</p>
+          : null;
+      })()}
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
       {storageError && <p className="error banner">{storageError}</p>}
 
@@ -967,6 +976,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
             )}
           </span>
           <span className="head-actions">
+            <button type="button" className="btn btn-small" onClick={() => window.print()}>인쇄</button>
             <button type="button" className="btn btn-small" aria-label="이전" onClick={() => moveAnchor(-1)}>‹</button>
             <button type="button" className="btn btn-small" onClick={() => setAnchor(today)}>오늘</button>
             <button type="button" className="btn btn-small" aria-label="다음" onClick={() => moveAnchor(1)}>›</button>
