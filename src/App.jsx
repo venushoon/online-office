@@ -84,25 +84,33 @@ function ConfirmBar({ kind, item, who, actions }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   if (!item.confirmRequired) return null;
+  // 대상이 비어 있으면 전체. 현황은 관리자와 글을 올린 사람만 봄
+  const picked = item.confirmTargets || [];
+  const targets = picked.length ? who.roster.filter((m) => picked.includes(m.id)) : who.roster;
+  const isTarget = !picked.length || picked.includes(who.me);
+  const canSee = who.isAdmin || item.createdBy === who.me;
+  if (!isTarget && !canSee) return null;
   const done = Boolean(item.confirmations?.[who.me]);
-  const checked = who.roster.filter((m) => item.confirmations?.[m.id]);
-  const waiting = who.roster.filter((m) => !item.confirmations?.[m.id]);
-  const all = who.roster.length > 0 && waiting.length === 0;
+  const checked = targets.filter((m) => item.confirmations?.[m.id]);
+  const waiting = targets.filter((m) => !item.confirmations?.[m.id]);
+  const all = targets.length > 0 && waiting.length === 0;
   return (
     <div className="confirm-bar">
-      <button type="button" className={`btn btn-mini confirm-btn${done ? ' done' : ''}`} disabled={busy}
-        aria-pressed={done} title={done ? '다시 누르면 취소돼요' : '확인했다고 표시하기'}
-        onClick={async () => {
-          setBusy(true);
-          try { await actions.toggleConfirm(kind, item.id, who.me, !done); }
-          catch (err) { window.alert(`확인 표시를 저장하지 못했어요: ${err.message}`); }
-          finally { setBusy(false); }
-        }}>
-        {done ? '✓ 확인함' : '확인'}
-      </button>
-      {who.isAdmin && (
+      {isTarget && (
+        <button type="button" className={`btn btn-mini confirm-btn${done ? ' done' : ''}`} disabled={busy}
+          aria-pressed={done} title={done ? '다시 누르면 취소돼요' : '확인했다고 표시하기'}
+          onClick={async () => {
+            setBusy(true);
+            try { await actions.toggleConfirm(kind, item.id, who.me, !done); }
+            catch (err) { window.alert(`확인 표시를 저장하지 못했어요: ${err.message}`); }
+            finally { setBusy(false); }
+          }}>
+          {done ? '✓ 확인함' : '확인'}
+        </button>
+      )}
+      {canSee && (
         <button type="button" className="confirm-count" onClick={() => setOpen(true)}>
-          {all ? '✓ 전원 확인' : `현황 ${checked.length}/${who.roster.length}`}
+          {all ? '✓ 전원 확인' : `현황 ${checked.length}/${targets.length}`}
         </button>
       )}
       {open && createPortal(
@@ -122,6 +130,32 @@ function ConfirmBar({ kind, item, who, actions }) {
             </div>
           </div>
         </Modal>, document.body)}
+    </div>
+  );
+}
+
+// 확인 받을 선생님 고르기. value가 null이면 전체(나중에 추가된 선생님 포함)
+function TargetPicker({ roster, value, onChange }) {
+  const sorted = [...roster].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'ko'));
+  const toggle = (id) => {
+    const current = value ?? roster.map((m) => m.id);
+    const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+    onChange(roster.every((m) => next.includes(m.id)) ? null : next);
+  };
+  return (
+    <div className="target-picker">
+      <label className="check-toggle">
+        <input type="checkbox" checked={value === null} onChange={() => onChange(value === null ? [] : null)} />
+        전체 선택 ({value === null ? roster.length : roster.filter((m) => value.includes(m.id)).length}/{roster.length}명)
+      </label>
+      <div className="target-list">
+        {sorted.map((m) => (
+          <label key={m.id} className="target-item">
+            <input type="checkbox" checked={value === null || value.includes(m.id)} onChange={() => toggle(m.id)} />
+            {m.name || m.id}
+          </label>
+        ))}
+      </div>
     </div>
   );
 }
@@ -606,7 +640,7 @@ export default function App() {
       {modal && (
         <ItemModal
           modal={modal} data={data} actions={actions} settings={settings}
-          classes={classes} today={today} getIdToken={mode === 'firebase' ? getIdToken : null} onClose={() => setModal(null)}
+          classes={classes} who={who} today={today} getIdToken={mode === 'firebase' ? getIdToken : null} onClose={() => setModal(null)}
         />
       )}
       {settingsOpen && isAdmin && (
@@ -648,7 +682,7 @@ const MODAL_TITLES = {
 };
 
 /* 추가·수정 입력 모달 (전 패널 공통) */
-function ItemModal({ modal, data, actions, settings, classes, today, getIdToken, onClose }) {
+function ItemModal({ modal, data, actions, settings, classes, who, today, getIdToken, onClose }) {
   const { kind, item } = modal;
   const editing = Boolean(item);
   const [form, setForm] = useState(() => ({
@@ -661,6 +695,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
     classLabel: item?.classLabel || classes[0]?.label || '1학년', purpose: item?.purpose || '',
     attachments: item?.attachments || [],
     confirmRequired: Boolean(item?.confirmRequired), resetConfirm: false,
+    confirmTargets: item?.confirmTargets?.length ? item.confirmTargets : null,
     repeat: false, repeatUntil: '',
     type: item?.type || '출장', substitute: item?.substitute || '', endDate: item?.endDate || '',
     agendaItems: item?.agendaItems?.length ? item.agendaItems.map((a) => ({ ...a }))
@@ -695,6 +730,10 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
     if (hasAttachments && !scriptMode) {
       const problem = validateAttachments(form.attachments);
       if (problem) { setError(problem); return; }
+    }
+    if (['notices', 'tasks', 'documents'].includes(kind) && form.confirmRequired && form.confirmTargets
+      && !who.roster.some((m) => form.confirmTargets.includes(m.id))) {
+      setError('확인 받을 선생님을 한 명 이상 골라 주세요.'); return;
     }
     let payload;
     let repeatItems = null;
@@ -777,6 +816,11 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
           throw err;
         }
         payload = { ...payload, attachments: uploaded };
+      }
+      if (['notices', 'tasks', 'documents'].includes(kind)) {
+        const targets = form.confirmRequired && form.confirmTargets
+          ? form.confirmTargets.filter((id) => who.roster.some((m) => m.id === id)) : [];
+        payload = { ...payload, confirmTargets: targets, ...(editing ? {} : { createdBy: who.me }) };
       }
       if (editing && form.resetConfirm) payload = { ...payload, confirmations: {} };
       if (editing) await actions.updateItem(kind, item.id, payload);
@@ -925,6 +969,9 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
             <input type="checkbox" checked={form.confirmRequired} onChange={(e) => set({ confirmRequired: e.target.checked })} />
             선생님 확인 받기
           </label>
+          {form.confirmRequired && (
+            <TargetPicker roster={who.roster} value={form.confirmTargets} onChange={(confirmTargets) => set({ confirmTargets })} />
+          )}
           {editing && form.confirmRequired && Object.keys(item.confirmations || {}).length > 0 && (
             <label className="check-toggle">
               <input type="checkbox" checked={form.resetConfirm} onChange={(e) => set({ resetConfirm: e.target.checked })} />
