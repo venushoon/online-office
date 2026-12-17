@@ -73,6 +73,71 @@ function Panel({ title, badge, children, action, className = '' }) {
 function confirmDelete(actions, collection, id, label = '이 항목') {
   if (window.confirm(`${label} 삭제할까요?`)) actions.deleteItem(collection, id);
 }
+/* ---------- 학급별 확인 ---------- */
+function confirmedCount(item, classes) {
+  return classes.filter((c) => item.confirmations?.[c.id]).length;
+}
+function ConfirmButton({ kind, item, classes, classId, actions }) {
+  const [busy, setBusy] = useState(false);
+  const mine = classes.find((c) => c.id === classId);
+  if (!mine) return null;
+  const done = Boolean(item.confirmations?.[mine.id]);
+  return (
+    <button type="button" className={`btn btn-mini confirm-btn${done ? ' done' : ''}`} disabled={busy}
+      aria-pressed={done} title={done ? '다시 누르면 취소돼요' : `${mine.label} 확인 표시`}
+      onClick={async () => {
+        setBusy(true);
+        try { await actions.toggleConfirm(kind, item.id, mine.id, !done); }
+        catch (err) { window.alert(`확인 표시를 저장하지 못했어요: ${err.message}`); }
+        finally { setBusy(false); }
+      }}>
+      {done ? `✓ ${mine.label} 확인함` : '확인했어요'}
+    </button>
+  );
+}
+// 'N학년 M반' 또는 'N-M'이면 학년별 줄로 묶고, 아니면 한 줄로 나열
+function ConfirmGrid({ item, classes }) {
+  const groups = [];
+  classes.forEach((c) => {
+    const m = /^(\d+)\s*(?:학년|-)\s*(\d+)\s*반?$/.exec(c.label.trim());
+    const key = m ? `${m[1]}학년` : '';
+    let group = groups.find((g) => g.key === key);
+    if (!group) { group = { key, list: [] }; groups.push(group); }
+    group.list.push({ ...c, short: m ? `${m[2]}반` : c.label });
+  });
+  return (
+    <div className="confirm-grid">
+      {groups.map((g) => (
+        <div key={g.key} className="confirm-row">
+          {g.key && <span className="confirm-grade">{g.key}</span>}
+          {g.list.map((c) => {
+            const at = item.confirmations?.[c.id];
+            return (
+              <span key={c.id} className={`confirm-cell${at ? ' done' : ''}`} title={at || '아직 확인 전'}>
+                {c.short} {at ? '✓' : '–'}
+              </span>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+function ConfirmBar({ kind, item, classes, classId, actions }) {
+  const [open, setOpen] = useState(false);
+  if (!item.confirmRequired || !classes.length) return null;
+  const done = confirmedCount(item, classes);
+  return (
+    <div className="confirm-bar">
+      <ConfirmButton kind={kind} item={item} classes={classes} classId={classId} actions={actions} />
+      <button type="button" className="confirm-count" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {done === classes.length ? '✓ 전원 확인' : `확인 ${done}/${classes.length}`} {open ? '▴' : '▾'}
+      </button>
+      {open && <ConfirmGrid item={item} classes={classes} />}
+    </div>
+  );
+}
+
 /* ---------- 첨부 (사진·파일·링크) ---------- */
 function driveThumb(url, name = '') {
   if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) return '';
@@ -438,6 +503,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [myClass, setMyClass] = useState(() => localStorage.getItem('online-office-my-class') || 'g4');
   const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
+  // 확인 표시는 실연동에서는 담당 학급이 지정된 계정만 할 수 있어요
+  const confirmClass = mode === 'firebase' ? (member?.classId || '')
+    : (classes.some((c) => c.id === myClass) ? myClass : classes[0]?.id);
 
   if (mode === 'firebase' && !user) {
     return (
@@ -485,7 +553,8 @@ export default function App() {
                 className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
             </div>
           )}
-          {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
+          {((settings.useClassCheck && !(mode === 'firebase' && member?.classId))
+            || (mode === 'demo' && [...(data.notices || []), ...(data.documents || [])].some((i) => i.confirmRequired))) && (
             <label className="class-select">
               내 학급
               <select value={effectiveClass} onChange={(e) => { setMyClass(e.target.value); localStorage.setItem('online-office-my-class', e.target.value); }}>
@@ -523,10 +592,10 @@ export default function App() {
 
       <main className="board">
         <div className="board-top">
-          <NoticesPanel data={data} actions={actions} openModal={openModal} />
+          <NoticesPanel data={data} actions={actions} openModal={openModal} classes={classes} confirmClass={confirmClass} />
           <EventsPanel
             data={data} actions={actions} openModal={openModal}
-            settings={settings} classes={classes} myClass={effectiveClass}
+            settings={settings} classes={classes} myClass={effectiveClass} confirmClass={confirmClass}
             today={today} mode={mode}
           />
         </div>
@@ -582,9 +651,10 @@ function Modal({ title, onClose, children, wide = false }) {
   );
 }
 
+const ABSENCE_TYPES = ['출장', '연가', '병가', '조퇴', '외출', '기타'];
 const MODAL_TITLES = {
   notices: '공지사항', tasks: '할일', documents: '공문 안내',
-  trips: '출장', meetings: '회의록', reservations: '특별실 예약',
+  trips: '부재', meetings: '회의록', reservations: '특별실 예약',
 };
 
 /* 추가·수정 입력 모달 (전 패널 공통) */
@@ -600,6 +670,9 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
     startPeriodId: '', endPeriodId: '',
     classLabel: item?.classLabel || classes[0]?.label || '1학년', purpose: item?.purpose || '',
     attachments: item?.attachments || [],
+    confirmRequired: Boolean(item?.confirmRequired), resetConfirm: false,
+    repeat: false, repeatUntil: '',
+    type: item?.type || '출장', substitute: item?.substitute || '', endDate: item?.endDate || '',
     agendaItems: item?.agendaItems?.length ? item.agendaItems.map((a) => ({ ...a }))
       : [{ agenda: item?.agenda || '', decision: item?.decision || '' }],
   }));
@@ -627,24 +700,31 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
     if (saving) return;
     const required = { notices: form.title, tasks: form.title, documents: form.title, trips: form.name, meetings: form.title }[kind];
     if (required !== undefined && !required.trim()) { setError('필수 내용을 입력해 주세요.'); return; }
-    if (kind === 'trips' && !form.reason.trim()) { setError('출장 사유를 입력해 주세요.'); return; }
+    if (kind === 'trips' && form.type === '출장' && !form.reason.trim()) { setError('출장 사유를 입력해 주세요.'); return; }
     const scriptMode = Boolean(settings?.uploadUrl && settings?.attachmentFolder && getIdToken);
     if (hasAttachments && !scriptMode) {
       const problem = validateAttachments(form.attachments);
       if (problem) { setError(problem); return; }
     }
     let payload;
+    let repeatItems = null;
     if (kind === 'notices') {
-      payload = { date: item?.date || today, title: form.title.trim(), body: form.body.trim(), pinned: form.pinned, attachments: form.attachments };
+      payload = { date: item?.date || today, title: form.title.trim(), body: form.body.trim(), pinned: form.pinned, attachments: form.attachments, confirmRequired: form.confirmRequired };
     } else if (kind === 'tasks') {
       payload = {
         title: form.title.trim(), dueDate: form.dueDate, attachments: form.attachments,
         ...(editing ? {} : { targetClasses: classes.map((c) => c.id), submissions: {} }),
       };
     } else if (kind === 'documents') {
-      payload = { title: form.title.trim(), dueDate: form.dueDate, body: form.body.trim(), attachments: form.attachments };
+      payload = { title: form.title.trim(), dueDate: form.dueDate, body: form.body.trim(), attachments: form.attachments, confirmRequired: form.confirmRequired };
     } else if (kind === 'trips') {
-      payload = { name: form.name.trim(), reason: form.reason.trim(), place: form.place.trim(), time: form.time.trim(), date: form.date };
+      if (form.endDate && form.endDate < form.date) { setError('끝나는 날짜가 시작 날짜보다 빨라요.'); return; }
+      // 출장이 아닌 부재는 사유·장소를 저장하지 않음
+      const trip = form.type === '출장';
+      payload = {
+        type: form.type, name: form.name.trim(), reason: trip ? form.reason.trim() : '', place: trip ? form.place.trim() : '',
+        time: form.time.trim(), date: form.date, endDate: form.endDate, substitute: form.substitute.trim(),
+      };
     } else if (kind === 'meetings') {
       const agendaItems = form.agendaItems
         .map((a) => ({ agenda: a.agenda.trim(), decision: a.decision.trim() }))
@@ -668,12 +748,26 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
         start: first.start, end: last.end,
         classLabel: form.classLabel, purpose: form.purpose.trim(),
       };
-      const overlaps = data.reservations.some((r) => {
-        if (r.id === item?.id || r.room !== payload.room || r.date !== payload.date) return false;
+      const taken = (date) => data.reservations.some((r) => {
+        if (r.id === item?.id || r.room !== payload.room || r.date !== date) return false;
         const range = reservationTimeRange(r, periods);
         return payload.start < range.end && range.start < payload.end;
       });
-      if (overlaps) { setError('같은 교시에 이미 예약이 있어요. 다른 교시를 골라 주세요.'); return; }
+      if (!editing && form.repeat) {
+        if (!form.repeatUntil || form.repeatUntil < form.date) { setError('반복이 끝나는 날짜를 골라 주세요.'); return; }
+        const dates = [];
+        for (let d = form.date; d <= form.repeatUntil && dates.length <= 53; d = addDays(d, 7)) dates.push(d);
+        if (dates.length > 53) { setError('반복 예약은 1년까지 가능해요.'); return; }
+        const busy = dates.filter(taken);
+        const free = dates.filter((d) => !busy.includes(d));
+        if (!free.length) { setError('모든 날짜에 이미 예약이 있어요.'); return; }
+        if (busy.length && !window.confirm(
+          `${busy.map(formatKoreanDate).join(', ')}에는 이미 예약이 있어요.\n나머지 ${free.length}건만 예약할까요?`)) return;
+        const seriesId = `s${Date.now()}`;
+        repeatItems = free.map((date) => ({ ...payload, date, seriesId }));
+      } else if (taken(payload.date)) {
+        setError('같은 교시에 이미 예약이 있어요. 다른 교시를 골라 주세요.'); return;
+      }
     }
     setError(''); setSaving(true);
     try {
@@ -694,7 +788,9 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
         }
         payload = { ...payload, attachments: uploaded };
       }
+      if (editing && form.resetConfirm) payload = { ...payload, confirmations: {} };
       if (editing) await actions.updateItem(kind, item.id, payload);
+      else if (repeatItems) await actions.addItems(kind, repeatItems);
       else await actions.addItem(kind, payload);
       onClose();
     } catch (err) {
@@ -728,12 +824,23 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
           <input value={form.body} placeholder="안내 내용 (선택)" onChange={(e) => set({ body: e.target.value })} />
         </>)}
         {kind === 'trips' && (<>
+          <label className="field-label">구분
+            <select value={form.type} onChange={(e) => set({ type: e.target.value })}>
+              {ABSENCE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
           <input autoFocus value={form.name} required placeholder="이름" onChange={(e) => set({ name: e.target.value })} />
-          <input value={form.reason} required placeholder="사유" onChange={(e) => set({ reason: e.target.value })} />
-          <input value={form.place} placeholder="장소" onChange={(e) => set({ place: e.target.value })} />
+          {form.type === '출장' ? (<>
+            <input value={form.reason} required placeholder="사유" onChange={(e) => set({ reason: e.target.value })} />
+            <input value={form.place} placeholder="장소" onChange={(e) => set({ place: e.target.value })} />
+          </>) : <p className="hint modal-hint">출장이 아닌 부재는 사유를 적지 않고 구분만 보여요.</p>}
+          <input value={form.substitute} placeholder="보결 담당 (선택)" onChange={(e) => set({ substitute: e.target.value })} />
           <input value={form.time} placeholder="시간 예: 13:00~17:00" onChange={(e) => set({ time: e.target.value })} />
           <label className="field-label">날짜
             <input type="date" value={form.date} required onChange={(e) => set({ date: e.target.value })} />
+          </label>
+          <label className="field-label">끝나는 날짜 (여러 날일 때만)
+            <input type="date" value={form.endDate} min={form.date} onChange={(e) => set({ endDate: e.target.value })} />
           </label>
         </>)}
         {kind === 'meetings' && (<>
@@ -796,6 +903,44 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
             </select>
           </label>
           <input value={form.purpose} placeholder="용도 (선택)" onChange={(e) => set({ purpose: e.target.value })} />
+          {!editing && (<>
+            <label className="check-toggle">
+              <input type="checkbox" checked={form.repeat} onChange={(e) => set({ repeat: e.target.checked })} />
+              매주 같은 요일에 반복
+            </label>
+            {form.repeat && (
+              <label className="field-label">반복 끝나는 날짜
+                <input type="date" value={form.repeatUntil} min={form.date} required onChange={(e) => set({ repeatUntil: e.target.value })} />
+              </label>
+            )}
+          </>)}
+          {editing && item.seriesId && (() => {
+            const later = data.reservations.filter((r) => r.seriesId === item.seriesId && r.date >= item.date);
+            const remove = async (ids, question) => {
+              if (!window.confirm(question)) return;
+              try { await actions.deleteItems('reservations', ids); onClose(); }
+              catch (err) { setError(`삭제하지 못했어요: ${err.message}`); }
+            };
+            return (
+              <div className="series-actions">
+                <span className="hint">매주 반복 예약이에요. 수정은 이 날짜에만 적용돼요.</span>
+                <button type="button" className="btn btn-mini" onClick={() => remove([item.id], '이 날짜 예약만 삭제할까요?')}>이 날짜만 삭제</button>
+                <button type="button" className="btn btn-mini" onClick={() => remove(later.map((r) => r.id), `이 날짜부터 반복 예약 ${later.length}건을 삭제할까요?`)}>이후 반복 모두 삭제</button>
+              </div>
+            );
+          })()}
+        </>)}
+        {(kind === 'notices' || kind === 'documents') && (<>
+          <label className="check-toggle">
+            <input type="checkbox" checked={form.confirmRequired} onChange={(e) => set({ confirmRequired: e.target.checked })} />
+            학급별 확인 요청
+          </label>
+          {editing && form.confirmRequired && Object.keys(item.confirmations || {}).length > 0 && (
+            <label className="check-toggle">
+              <input type="checkbox" checked={form.resetConfirm} onChange={(e) => set({ resetConfirm: e.target.checked })} />
+              내용이 바뀌었어요. 확인 기록을 지우고 다시 확인받기
+            </label>
+          )}
         </>)}
         {hasAttachments && (
           <AttachmentPicker attachments={form.attachments} settings={settings} onChange={(attachments) => set({ attachments })} />
@@ -811,7 +956,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
 }
 
 /* ---------- 왼쪽: 이달의 공지 ---------- */
-function NoticesPanel({ data, actions, openModal }) {
+function NoticesPanel({ data, actions, openModal, classes, confirmClass }) {
   const notices = [...data.notices].sort((a, b) =>
     Number(b.pinned || false) - Number(a.pinned || false) || (b.date || '').localeCompare(a.date || ''));
   return (
@@ -825,6 +970,7 @@ function NoticesPanel({ data, actions, openModal }) {
             <strong>{n.pinned ? '📌 ' : ''}{n.title}</strong>
             {n.body && <p>{n.body}</p>}
             <AttachmentList attachments={n.attachments} />
+            <ConfirmBar kind="notices" item={n} classes={classes} classId={confirmClass} actions={actions} />
           </div>
           <span className="head-actions">
             <button type="button" className="btn btn-mini" onClick={() => openModal('notices', n)}>수정</button>
@@ -866,7 +1012,8 @@ function SubmissionChips({ task, actions, classes, myClass }) {
 }
 
 /* ---------- 학교 행사: 요일 | 행사명 | 할일 | 공문 안내 ---------- */
-function EventsPanel({ data, actions, openModal, settings, classes, myClass, today, mode }) {
+function EventsPanel({ data, actions, openModal, settings, classes, myClass, confirmClass, today, mode }) {
+  const [confirmId, setConfirmId] = useState(null);
   const [eventMode, setEventMode] = useState(settings.defaultEventView === 'month' ? 'month' : 'week');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [anchor, setAnchor] = useState(today);
@@ -947,9 +1094,16 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
         </div>
         {item.body && <span className="cell-meta" title={item.body}>{item.body}</span>}
         <AttachmentList attachments={item.attachments} compact />
+        {item.confirmRequired && (
+          <button type="button" className="confirm-count" onClick={() => setConfirmId(item.id)}>
+            {confirmedCount(item, classes) === classes.length
+              ? '✓ 전원 확인' : `확인 ${confirmedCount(item, classes)}/${classes.length}`}
+          </button>
+        )}
       </div>
     );
   };
+  const confirmDoc = documents.find((d) => d.id === confirmId);
 
   return (
     <Panel
@@ -1001,6 +1155,15 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
           ))}
           </div>
         </details>
+      )}
+      {confirmDoc && (
+        <Modal title={confirmDoc.title} onClose={() => setConfirmId(null)}>
+          <div className="confirm-bar">
+            <ConfirmButton kind="documents" item={confirmDoc} classes={classes} classId={confirmClass} actions={actions} />
+            <span>확인 {confirmedCount(confirmDoc, classes)}/{classes.length}</span>
+            <ConfirmGrid item={confirmDoc} classes={classes} />
+          </div>
+        </Modal>
       )}
       <div className="events-body">
         {eventMode === 'week' ? (
@@ -1079,28 +1242,39 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, tod
 
 /* ---------- 출장현황 ---------- */
 function TripsPanel({ data, actions, openModal, today }) {
+  const endOf = (t) => t.endDate || t.date;
+  const isToday = (t) => t.date <= today && endOf(t) >= today;
   const trips = [...data.trips]
-    .filter((t) => t.date >= today)
-    .sort((a, b) => `${a.date}${a.time || ''}`.localeCompare(`${b.date}${b.time || ''}`));
+    .filter((t) => endOf(t) >= today)
+    .sort((a, b) => Number(isToday(b)) - Number(isToday(a))
+      || `${a.date}${a.time || ''}`.localeCompare(`${b.date}${b.time || ''}`));
+  const when = (t) => {
+    if (t.endDate && t.endDate !== t.date) return `${formatKoreanDate(t.date)}~${formatKoreanDate(t.endDate)}`;
+    return t.date === today ? '오늘' : formatKoreanDate(t.date);
+  };
   return (
     <Panel
-      title="출장현황" badge={`오늘 ${trips.filter((t) => t.date === today).length}명`}
-      action={<button type="button" className="btn btn-small" onClick={() => openModal('trips')}>출장 추가</button>}
+      title="오늘 부재" badge={`오늘 ${trips.filter(isToday).length}명`}
+      action={<button type="button" className="btn btn-small" onClick={() => openModal('trips')}>부재 등록</button>}
     >
-      {trips.map((t) => (
-        <div key={t.id} className="row-item">
-          <div className="row-main">
-            <strong>{t.name}</strong>
-            <span>{t.reason}{t.place ? ` · ${t.place}` : ''}</span>
+      {trips.map((t, i) => (
+        <div key={t.id}>
+          {!isToday(t) && (i === 0 || isToday(trips[i - 1])) && <p className="absence-divider">예정</p>}
+          <div className="row-item">
+            <div className="row-main">
+              <strong><span className="label">{t.type || '출장'}</span>{t.name}</strong>
+              {(t.reason || t.place) && <span>{[t.reason, t.place].filter(Boolean).join(' · ')}</span>}
+              {t.substitute && <span>보결 {t.substitute}</span>}
+            </div>
+            <span className="row-side">{when(t)}{t.time ? ` ${t.time}` : ''}</span>
+            <span className="head-actions">
+              <button type="button" className="btn btn-mini" onClick={() => openModal('trips', t)}>수정</button>
+              <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'trips', t.id, '부재 기록')}>삭제</button>
+            </span>
           </div>
-          <span className="row-side">{t.date === today ? '오늘' : formatKoreanDate(t.date)}{t.time ? ` ${t.time}` : ''}</span>
-          <span className="head-actions">
-            <button type="button" className="btn btn-mini" onClick={() => openModal('trips', t)}>수정</button>
-            <button type="button" className="btn btn-mini" onClick={() => confirmDelete(actions, 'trips', t.id, '출장')}>삭제</button>
-          </span>
         </div>
       ))}
-      {trips.length === 0 && <p className="empty">예정된 출장이 없어요.</p>}
+      {trips.length === 0 && <p className="empty">오늘 부재와 예정된 부재가 없어요.</p>}
     </Panel>
   );
 }
@@ -1138,9 +1312,9 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
                   <button type="button" className="slot-main"
                     title={`예약 수정 (${reservationTimeRange(r, periods).start}~${reservationTimeRange(r, periods).end})`}
                     onClick={() => openModal('reservations', r)}>
-                    {reservationLabel(r, periods)} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
+                    {r.seriesId ? '↻ ' : ''}{reservationLabel(r, periods)} {r.classLabel}{r.purpose ? ` · ${r.purpose}` : ''}
                   </button>
-                  <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => confirmDelete(actions, 'reservations', r.id, '예약')}>×</button>
+                  <button type="button" className="slot-x" aria-label="예약 삭제" onClick={() => (r.seriesId ? openModal('reservations', r) : confirmDelete(actions, 'reservations', r.id, '예약'))}>×</button>
                 </span>
               ))}
             </div>
@@ -1226,6 +1400,32 @@ function DrivePanel({ data, mode }) {
   );
 }
 
+/* ---------- 학년×반으로 학급 목록 만들기 ---------- */
+function ClassGenerator({ classes, onChange }) {
+  const [grades, setGrades] = useState(6);
+  const [rooms, setRooms] = useState(2);
+  const make = () => {
+    const g = Math.min(6, Math.max(1, Number(grades) || 1));
+    const r = Math.min(15, Math.max(1, Number(rooms) || 1));
+    if (!window.confirm(`학급 목록을 ${g}개 학년 × ${r}반으로 바꿀까요?`)) return;
+    const next = [];
+    for (let i = 1; i <= g; i += 1) {
+      for (let j = 1; j <= r; j += 1) {
+        const label = `${i}학년 ${j}반`;
+        next.push(classes.find((c) => c.label === label) || { id: `c${i}-${j}`, label });
+      }
+    }
+    onChange(next);
+  };
+  return (
+    <div className="class-generator">
+      <label>학년 수 <input type="number" min="1" max="6" value={grades} onChange={(e) => setGrades(e.target.value)} /></label>
+      <label>학년당 반 <input type="number" min="1" max="15" value={rooms} onChange={(e) => setRooms(e.target.value)} /></label>
+      <button type="button" className="btn btn-small" onClick={make}>학급 한 번에 만들기</button>
+    </div>
+  );
+}
+
 /* ---------- 설정 (관리자만) ---------- */
 function SettingsModal({ data, actions, mode, onClose }) {
   const s = data.settings || {};
@@ -1285,22 +1485,24 @@ function SettingsModal({ data, actions, mode, onClose }) {
     .map((line) => {
       const parts = line.split(/[,	;]/).map((p) => p.trim());
       const email = parts.find((p) => p.includes('@')) || '';
-      const name = parts.find((p) => p && !p.includes('@') && !/^(admin|teacher|관리자|교직원)$/i.test(p)) || '';
+      const cls = draft.classes.find((c) => c.label.trim() && parts.includes(c.label.trim()));
+      const name = parts.find((p) => p && !p.includes('@') && p !== cls?.label.trim()
+        && !/^(admin|teacher|관리자|교직원)$/i.test(p)) || '';
       const role = parts.some((p) => /^(admin|관리자)$/i.test(p)) ? 'admin' : 'teacher';
-      return { name, email: email.toLowerCase(), role };
+      return { name, email: email.toLowerCase(), role, ...(cls ? { classId: cls.id } : {}) };
     }).filter((m) => m.email);
   const applyImport = (text) => {
     const imported = parseMembers(text);
     if (!imported.length) { setError('가져올 명단이 없어요. 이름,이메일,권한 형식으로 넣어 주세요.'); return; }
     const merged = new Map(draft.members.filter((m) => m.email.trim()).map((m) => [m.email.trim().toLowerCase(), m]));
-    imported.forEach((m) => merged.set(m.email, m));
+    imported.forEach((m) => merged.set(m.email, { ...(merged.get(m.email) || {}), ...m }));
     set({ members: [...merged.values()] });
     setImportText('');
     setError('');
   };
   const exportMembers = () => {
-    const csv = '이름,이메일,권한\n' + draft.members.filter((m) => m.email.trim())
-      .map((m) => `${m.name},${m.email},${m.role}`).join('\n');
+    const csv = '이름,이메일,권한,학급\n' + draft.members.filter((m) => m.email.trim())
+      .map((m) => `${m.name},${m.email},${m.role},${draft.classes.find((c) => c.id === m.classId)?.label || ''}`).join('\n');
     const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url; a.download = '온라인교무실-교직원명단.csv'; a.click();
@@ -1312,7 +1514,10 @@ function SettingsModal({ data, actions, mode, onClose }) {
     const classes = draft.classes.filter((c) => c.label.trim());
     const rooms = draft.rooms.map((r) => r.trim()).filter(Boolean);
     const members = draft.members.filter((m) => m.email.trim() || m.name.trim())
-      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role, ...(m.classId ? { classId: m.classId } : {}) }));
+      .map((m) => ({
+        name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role,
+        classId: draft.classes.some((c) => c.id === m.classId && c.label.trim()) ? m.classId : '',
+      }));
     const admins = members.filter((m) => m.role === 'admin')
       .map((m) => ({ name: m.name, email: m.email }));
     const cleanFolders = folders.filter((f) => f.name.trim() || f.url.trim());
@@ -1422,7 +1627,8 @@ function SettingsModal({ data, actions, mode, onClose }) {
             학급별 제출 체크 사용
             <span className="check-toggle-note">켜면 할일마다 학급별 제출 칩이 보여요. 학급이 많으면 꺼 두는 편이 보기 좋아요</span>
           </label>
-          {draft.useClassCheck && (<>
+          <ClassGenerator classes={draft.classes} onChange={(classes) => set({ classes })} />
+          <>
             {draft.classes.map((c, i) => listRow(c.id,
               <input value={c.label} aria-label="학급 이름"
                 onChange={(e) => set({ classes: draft.classes.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />,
@@ -1431,7 +1637,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
               () => set({ classes: move(draft.classes, i, 1) })))}
             <button type="button" className="btn btn-small settings-add"
               onClick={() => set({ classes: [...draft.classes, { id: `c${Date.now()}`, label: '' }] })}>학급 추가</button>
-          </>)}
+          </>
         </fieldset>
           </>)}
         </div>
@@ -1614,6 +1820,11 @@ function SettingsModal({ data, actions, mode, onClose }) {
                   <option value="teacher">교직원</option>
                   <option value="admin">관리자</option>
                 </select>
+                <select value={draft.classes.some((c) => c.id === m.classId) ? m.classId : ''} aria-label="담당 학급"
+                  onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, classId: e.target.value } : x)) })}>
+                  <option value="">담당 학급 없음</option>
+                  {draft.classes.filter((c) => c.label.trim()).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
               </span>
               <button type="button" className="btn btn-mini"
                 onClick={() => set({ members: draft.members.filter((_, j) => j !== i) })}>삭제</button>
@@ -1621,7 +1832,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
           ))}
           <button type="button" className="btn btn-small settings-add"
             onClick={() => set({ members: [...draft.members, { name: '', email: '', role: 'teacher' }] })}>교직원 추가</button>
-          <p className="hint settings-note">일괄 가져오기: 한 줄에 이름,이메일,권한(admin 또는 teacher). 엑셀에서 복사한 표도 붙여넣을 수 있어요. 같은 이메일은 새 값으로 교체돼요.</p>
+          <p className="hint settings-note">일괄 가져오기: 한 줄에 이름,이메일,권한(admin 또는 teacher),학급(선택). 엑셀에서 복사한 표도 붙여넣을 수 있어요. 같은 이메일은 새 값으로 교체돼요.</p>
           <textarea value={importText} rows={4} placeholder={'홍길동,hong@school.kr,teacher\n김영희,kim@school.kr,admin'}
             aria-label="교직원 명단 일괄 가져오기" onChange={(e) => setImportText(e.target.value)} />
           <div className="settings-row">
