@@ -189,7 +189,7 @@ function AttachmentPicker({ attachments, onChange, settings }) {
     setBusy(true);
     try {
       const compressed = [];
-      for (const file of files.slice(0, room)) compressed.push(scriptMode ? await rawFileAttachment(file, 'photo') : await compressPhoto(file));
+      for (const file of files.slice(0, room)) compressed.push(scriptMode ? { ...(await compressPhoto(file, 800 * 1024)), pendingDrive: true } : await compressPhoto(file));
       if (files.length > room) setError(`사진은 ${MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.`);
       addAttachments(compressed);
     } catch (err) {

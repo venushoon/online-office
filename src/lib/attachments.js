@@ -60,7 +60,7 @@ function loadImage(src) {
 }
 
 // 사진 압축: 긴 변 최대 1600px, JPEG 품질·크기를 줄여 장당 200KB 이하 목표
-export async function compressPhoto(file) {
+export async function compressPhoto(file, maxBytes = MAX_PHOTO_BYTES) {
   const originalUrl = await readAsDataUrl(file);
   const img = await loadImage(originalUrl);
   let scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
@@ -77,11 +77,11 @@ export async function compressPhoto(file) {
     ctx.drawImage(img, 0, 0, width, height);
     let quality = 0.82;
     dataUrl = canvas.toDataURL('image/jpeg', quality);
-    while (dataUrlBytes(dataUrl) > MAX_PHOTO_BYTES && quality > 0.4) {
+    while (dataUrlBytes(dataUrl) > maxBytes && quality > 0.4) {
       quality -= 0.12;
       dataUrl = canvas.toDataURL('image/jpeg', quality);
     }
-    if (dataUrlBytes(dataUrl) <= MAX_PHOTO_BYTES) break;
+    if (dataUrlBytes(dataUrl) <= maxBytes) break;
     scale *= 0.8;
   }
   return {
