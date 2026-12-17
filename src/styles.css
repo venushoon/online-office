@@ -742,9 +742,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .confirm-cell.done { background: var(--accent); border-color: var(--accent); color: #fff; }
 .absence-divider { margin: 8px 0 0; font-size: 12px; font-weight: 700; color: var(--muted); }
 .series-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.class-generator { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
-.modal-form .class-generator input { width: 64px; }
-
 @media print {
   .confirm-btn { display: none !important; }
   .topbar, .panel-tasks, .board-trio, .panel-drive, .footer, .banner { display: none !important; }

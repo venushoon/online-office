@@ -1401,31 +1401,6 @@ function DrivePanel({ data, mode }) {
 }
 
 /* ---------- 학년×반으로 학급 목록 만들기 ---------- */
-function ClassGenerator({ classes, onChange }) {
-  const [grades, setGrades] = useState(6);
-  const [rooms, setRooms] = useState(2);
-  const make = () => {
-    const g = Math.min(6, Math.max(1, Number(grades) || 1));
-    const r = Math.min(15, Math.max(1, Number(rooms) || 1));
-    if (!window.confirm(`학급 목록을 ${g}개 학년 × ${r}반으로 바꿀까요?`)) return;
-    const next = [];
-    for (let i = 1; i <= g; i += 1) {
-      for (let j = 1; j <= r; j += 1) {
-        const label = `${i}학년 ${j}반`;
-        next.push(classes.find((c) => c.label === label) || { id: `c${i}-${j}`, label });
-      }
-    }
-    onChange(next);
-  };
-  return (
-    <div className="class-generator">
-      <label>학년 수 <input type="number" min="1" max="6" value={grades} onChange={(e) => setGrades(e.target.value)} /></label>
-      <label>학년당 반 <input type="number" min="1" max="15" value={rooms} onChange={(e) => setRooms(e.target.value)} /></label>
-      <button type="button" className="btn btn-small" onClick={make}>학급 한 번에 만들기</button>
-    </div>
-  );
-}
-
 /* ---------- 설정 (관리자만) ---------- */
 function SettingsModal({ data, actions, mode, onClose }) {
   const s = data.settings || {};
@@ -1627,10 +1602,9 @@ function SettingsModal({ data, actions, mode, onClose }) {
             학급별 제출 체크 사용
             <span className="check-toggle-note">켜면 할일마다 학급별 제출 칩이 보여요. 학급이 많으면 꺼 두는 편이 보기 좋아요</span>
           </label>
-          <ClassGenerator classes={draft.classes} onChange={(classes) => set({ classes })} />
           <>
             {draft.classes.map((c, i) => listRow(c.id,
-              <input value={c.label} aria-label="학급 이름"
+              <input value={c.label} aria-label="학급 이름" placeholder="예: 3학년 2반"
                 onChange={(e) => set({ classes: draft.classes.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />,
               () => set({ classes: draft.classes.filter((_, j) => j !== i) }),
               () => set({ classes: move(draft.classes, i, -1) }),
