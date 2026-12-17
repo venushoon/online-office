@@ -304,9 +304,7 @@ export function useDashboard() {
           const keep = new Set(members.map((m) => m.email));
           for (const old of snap.docs) if (!keep.has(old.id)) batch.delete(doc(db, 'members', old.id));
           for (const m of members) {
-            const next = { ...(existing.get(m.email) || {}), ...m };
-            if (!m.classId) delete next.classId; // '없음'으로 바꾼 담당 학급은 지움
-            batch.set(doc(db, 'members', m.email), next);
+            batch.set(doc(db, 'members', m.email), { ...(existing.get(m.email) || {}), ...m });
           }
         }
         if (folders) {
@@ -320,16 +318,16 @@ export function useDashboard() {
         await batch.commit();
       });
     },
-    // 학급별 확인: 해당 학급 칸만 써서 다른 학급 기록을 덮지 않음
-    async toggleConfirm(kind, id, classId, confirmed) {
+    // 선생님별 확인: 내 칸만 써서 다른 선생님 기록을 덮지 않음
+    async toggleConfirm(kind, id, email, confirmed) {
       const stamp = new Date().toLocaleString('sv-SE').slice(0, 16);
       if (mode === 'demo') {
         mutateDemo((d) => {
           const it = d[kind].find((x) => x.id === id);
           if (it) {
             it.confirmations = { ...(it.confirmations || {}) };
-            if (confirmed) it.confirmations[classId] = stamp;
-            else delete it.confirmations[classId];
+            if (confirmed) it.confirmations[email] = stamp;
+            else delete it.confirmations[email];
           }
           return d;
         });
@@ -337,7 +335,7 @@ export function useDashboard() {
       }
       await fsWrite(async ({ doc, updateDoc, FieldPath, deleteField }, db) => {
         await updateDoc(doc(db, kind, id),
-          new FieldPath('confirmations', classId), confirmed ? stamp : deleteField());
+          new FieldPath('confirmations', email), confirmed ? stamp : deleteField());
       });
     },
     // 반복 예약: 한 번에 저장하고 한 번에 삭제

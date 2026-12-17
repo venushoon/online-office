@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { useDashboard } from './lib/useDashboard.js';
@@ -73,67 +74,54 @@ function Panel({ title, badge, children, action, className = '' }) {
 function confirmDelete(actions, collection, id, label = '이 항목') {
   if (window.confirm(`${label} 삭제할까요?`)) actions.deleteItem(collection, id);
 }
-/* ---------- 학급별 확인 ---------- */
-function confirmedCount(item, classes) {
-  return classes.filter((c) => item.confirmations?.[c.id]).length;
-}
-function ConfirmButton({ kind, item, classes, classId, actions }) {
+/* ---------- 선생님별 확인 ---------- */
+// who: { me: 내 이메일, roster: [{id, name}], isAdmin }
+const DEMO_MEMBERS = [
+  { id: 'admin@demo', name: '관리자' }, { id: 'me@demo', name: '김교사' }, { id: 'lee@demo', name: '이교사' },
+  { id: 'park@demo', name: '박교사' }, { id: 'choi@demo', name: '최교사' }, { id: 'jung@demo', name: '정교사' },
+];
+function ConfirmBar({ kind, item, who, actions }) {
   const [busy, setBusy] = useState(false);
-  const mine = classes.find((c) => c.id === classId);
-  if (!mine) return null;
-  const done = Boolean(item.confirmations?.[mine.id]);
-  return (
-    <button type="button" className={`btn btn-mini confirm-btn${done ? ' done' : ''}`} disabled={busy}
-      aria-pressed={done} title={done ? '다시 누르면 취소돼요' : `${mine.label} 확인 표시`}
-      onClick={async () => {
-        setBusy(true);
-        try { await actions.toggleConfirm(kind, item.id, mine.id, !done); }
-        catch (err) { window.alert(`확인 표시를 저장하지 못했어요: ${err.message}`); }
-        finally { setBusy(false); }
-      }}>
-      {done ? `✓ ${mine.label} 확인함` : '확인했어요'}
-    </button>
-  );
-}
-// 'N학년 M반' 또는 'N-M'이면 학년별 줄로 묶고, 아니면 한 줄로 나열
-function ConfirmGrid({ item, classes }) {
-  const groups = [];
-  classes.forEach((c) => {
-    const m = /^(\d+)\s*(?:학년|-)\s*(\d+)\s*반?$/.exec(c.label.trim());
-    const key = m ? `${m[1]}학년` : '';
-    let group = groups.find((g) => g.key === key);
-    if (!group) { group = { key, list: [] }; groups.push(group); }
-    group.list.push({ ...c, short: m ? `${m[2]}반` : c.label });
-  });
-  return (
-    <div className="confirm-grid">
-      {groups.map((g) => (
-        <div key={g.key} className="confirm-row">
-          {g.key && <span className="confirm-grade">{g.key}</span>}
-          {g.list.map((c) => {
-            const at = item.confirmations?.[c.id];
-            return (
-              <span key={c.id} className={`confirm-cell${at ? ' done' : ''}`} title={at || '아직 확인 전'}>
-                {c.short} {at ? '✓' : '–'}
-              </span>
-            );
-          })}
-        </div>
-      ))}
-    </div>
-  );
-}
-function ConfirmBar({ kind, item, classes, classId, actions }) {
   const [open, setOpen] = useState(false);
-  if (!item.confirmRequired || !classes.length) return null;
-  const done = confirmedCount(item, classes);
+  if (!item.confirmRequired) return null;
+  const done = Boolean(item.confirmations?.[who.me]);
+  const checked = who.roster.filter((m) => item.confirmations?.[m.id]);
+  const waiting = who.roster.filter((m) => !item.confirmations?.[m.id]);
+  const all = who.roster.length > 0 && waiting.length === 0;
   return (
     <div className="confirm-bar">
-      <ConfirmButton kind={kind} item={item} classes={classes} classId={classId} actions={actions} />
-      <button type="button" className="confirm-count" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {done === classes.length ? '✓ 전원 확인' : `확인 ${done}/${classes.length}`} {open ? '▴' : '▾'}
+      <button type="button" className={`btn btn-mini confirm-btn${done ? ' done' : ''}`} disabled={busy}
+        aria-pressed={done} title={done ? '다시 누르면 취소돼요' : '확인했다고 표시하기'}
+        onClick={async () => {
+          setBusy(true);
+          try { await actions.toggleConfirm(kind, item.id, who.me, !done); }
+          catch (err) { window.alert(`확인 표시를 저장하지 못했어요: ${err.message}`); }
+          finally { setBusy(false); }
+        }}>
+        {done ? '✓ 확인함' : '확인'}
       </button>
-      {open && <ConfirmGrid item={item} classes={classes} />}
+      {who.isAdmin && (
+        <button type="button" className="confirm-count" onClick={() => setOpen(true)}>
+          {all ? '✓ 전원 확인' : `현황 ${checked.length}/${who.roster.length}`}
+        </button>
+      )}
+      {open && createPortal(
+        <Modal title={`확인 현황 · ${item.title}`} onClose={() => setOpen(false)}>
+          <div className="confirm-status">
+            <h4>아직 안 본 선생님 {waiting.length}명</h4>
+            <div className="confirm-names">
+              {waiting.map((m) => <span key={m.id} className="confirm-cell">{m.name || m.id}</span>)}
+              {waiting.length === 0 && <span className="hint">모두 확인했어요.</span>}
+            </div>
+            <h4>확인한 선생님 {checked.length}명</h4>
+            <div className="confirm-names">
+              {checked.map((m) => (
+                <span key={m.id} className="confirm-cell done">{m.name || m.id} <small>{String(item.confirmations[m.id]).slice(5)}</small></span>
+              ))}
+              {checked.length === 0 && <span className="hint">아직 없어요.</span>}
+            </div>
+          </div>
+        </Modal>, document.body)}
     </div>
   );
 }
@@ -503,9 +491,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [myClass, setMyClass] = useState(() => localStorage.getItem('online-office-my-class') || 'g4');
   const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
-  // 확인 표시는 실연동에서는 담당 학급이 지정된 계정만 할 수 있어요
-  const confirmClass = mode === 'firebase' ? (member?.classId || '')
-    : (classes.some((c) => c.id === myClass) ? myClass : classes[0]?.id);
 
   if (mode === 'firebase' && !user) {
     return (
@@ -530,6 +515,12 @@ export default function App() {
   if (!data) return <div className="gate"><p>불러오는 중이에요…</p></div>;
 
   const openModal = (kind, item = null, extra = {}) => setModal({ kind, item, ...extra });
+  // 확인 표시: 실연동은 로그인 계정, 데모는 보기 전환에 따른 예시 계정
+  const who = {
+    me: mode === 'firebase' ? member.email : (demoAdmin ? 'admin@demo' : 'me@demo'),
+    roster: mode === 'firebase' ? (data.members || []) : (data.members?.length ? data.members : DEMO_MEMBERS),
+    isAdmin,
+  };
 
   return (
     <div className="app">
@@ -553,8 +544,7 @@ export default function App() {
                 className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
             </div>
           )}
-          {((settings.useClassCheck && !(mode === 'firebase' && member?.classId))
-            || (mode === 'demo' && [...(data.notices || []), ...(data.documents || [])].some((i) => i.confirmRequired))) && (
+          {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
             <label className="class-select">
               내 학급
               <select value={effectiveClass} onChange={(e) => { setMyClass(e.target.value); localStorage.setItem('online-office-my-class', e.target.value); }}>
@@ -592,10 +582,10 @@ export default function App() {
 
       <main className="board">
         <div className="board-top">
-          <NoticesPanel data={data} actions={actions} openModal={openModal} classes={classes} confirmClass={confirmClass} />
+          <NoticesPanel data={data} actions={actions} openModal={openModal} who={who} />
           <EventsPanel
             data={data} actions={actions} openModal={openModal}
-            settings={settings} classes={classes} myClass={effectiveClass} confirmClass={confirmClass}
+            settings={settings} classes={classes} myClass={effectiveClass} who={who}
             today={today} mode={mode}
           />
         </div>
@@ -712,7 +702,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
       payload = { date: item?.date || today, title: form.title.trim(), body: form.body.trim(), pinned: form.pinned, attachments: form.attachments, confirmRequired: form.confirmRequired };
     } else if (kind === 'tasks') {
       payload = {
-        title: form.title.trim(), dueDate: form.dueDate, attachments: form.attachments,
+        title: form.title.trim(), dueDate: form.dueDate, attachments: form.attachments, confirmRequired: form.confirmRequired,
         ...(editing ? {} : { targetClasses: classes.map((c) => c.id), submissions: {} }),
       };
     } else if (kind === 'documents') {
@@ -930,10 +920,10 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
             );
           })()}
         </>)}
-        {(kind === 'notices' || kind === 'documents') && (<>
+        {(kind === 'notices' || kind === 'documents' || kind === 'tasks') && (<>
           <label className="check-toggle">
             <input type="checkbox" checked={form.confirmRequired} onChange={(e) => set({ confirmRequired: e.target.checked })} />
-            학급별 확인 요청
+            선생님 확인 받기
           </label>
           {editing && form.confirmRequired && Object.keys(item.confirmations || {}).length > 0 && (
             <label className="check-toggle">
@@ -956,7 +946,7 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
 }
 
 /* ---------- 왼쪽: 이달의 공지 ---------- */
-function NoticesPanel({ data, actions, openModal, classes, confirmClass }) {
+function NoticesPanel({ data, actions, openModal, who }) {
   const notices = [...data.notices].sort((a, b) =>
     Number(b.pinned || false) - Number(a.pinned || false) || (b.date || '').localeCompare(a.date || ''));
   return (
@@ -970,7 +960,7 @@ function NoticesPanel({ data, actions, openModal, classes, confirmClass }) {
             <strong>{n.pinned ? '📌 ' : ''}{n.title}</strong>
             {n.body && <p>{n.body}</p>}
             <AttachmentList attachments={n.attachments} />
-            <ConfirmBar kind="notices" item={n} classes={classes} classId={confirmClass} actions={actions} />
+            <ConfirmBar kind="notices" item={n} who={who} actions={actions} />
           </div>
           <span className="head-actions">
             <button type="button" className="btn btn-mini" onClick={() => openModal('notices', n)}>수정</button>
@@ -1012,8 +1002,7 @@ function SubmissionChips({ task, actions, classes, myClass }) {
 }
 
 /* ---------- 학교 행사: 요일 | 행사명 | 할일 | 공문 안내 ---------- */
-function EventsPanel({ data, actions, openModal, settings, classes, myClass, confirmClass, today, mode }) {
-  const [confirmId, setConfirmId] = useState(null);
+function EventsPanel({ data, actions, openModal, settings, classes, myClass, who, today, mode }) {
   const [eventMode, setEventMode] = useState(settings.defaultEventView === 'month' ? 'month' : 'week');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [anchor, setAnchor] = useState(today);
@@ -1076,6 +1065,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, con
           {itemActions('tasks', item)}
         </div>
         <AttachmentList attachments={item.attachments} compact />
+        <ConfirmBar kind="tasks" item={item} who={who} actions={actions} />
         {settings.useClassCheck && (
           <SubmissionChips task={item} actions={actions} classes={classes} myClass={myClass} />
         )}
@@ -1094,16 +1084,10 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, con
         </div>
         {item.body && <span className="cell-meta" title={item.body}>{item.body}</span>}
         <AttachmentList attachments={item.attachments} compact />
-        {item.confirmRequired && (
-          <button type="button" className="confirm-count" onClick={() => setConfirmId(item.id)}>
-            {confirmedCount(item, classes) === classes.length
-              ? '✓ 전원 확인' : `확인 ${confirmedCount(item, classes)}/${classes.length}`}
-          </button>
-        )}
+        <ConfirmBar kind="documents" item={item} who={who} actions={actions} />
       </div>
     );
   };
-  const confirmDoc = documents.find((d) => d.id === confirmId);
 
   return (
     <Panel
@@ -1155,15 +1139,6 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, con
           ))}
           </div>
         </details>
-      )}
-      {confirmDoc && (
-        <Modal title={confirmDoc.title} onClose={() => setConfirmId(null)}>
-          <div className="confirm-bar">
-            <ConfirmButton kind="documents" item={confirmDoc} classes={classes} classId={confirmClass} actions={actions} />
-            <span>확인 {confirmedCount(confirmDoc, classes)}/{classes.length}</span>
-            <ConfirmGrid item={confirmDoc} classes={classes} />
-          </div>
-        </Modal>
       )}
       <div className="events-body">
         {eventMode === 'week' ? (
@@ -1460,24 +1435,22 @@ function SettingsModal({ data, actions, mode, onClose }) {
     .map((line) => {
       const parts = line.split(/[,	;]/).map((p) => p.trim());
       const email = parts.find((p) => p.includes('@')) || '';
-      const cls = draft.classes.find((c) => c.label.trim() && parts.includes(c.label.trim()));
-      const name = parts.find((p) => p && !p.includes('@') && p !== cls?.label.trim()
-        && !/^(admin|teacher|관리자|교직원)$/i.test(p)) || '';
+      const name = parts.find((p) => p && !p.includes('@') && !/^(admin|teacher|관리자|교직원)$/i.test(p)) || '';
       const role = parts.some((p) => /^(admin|관리자)$/i.test(p)) ? 'admin' : 'teacher';
-      return { name, email: email.toLowerCase(), role, ...(cls ? { classId: cls.id } : {}) };
+      return { name, email: email.toLowerCase(), role };
     }).filter((m) => m.email);
   const applyImport = (text) => {
     const imported = parseMembers(text);
     if (!imported.length) { setError('가져올 명단이 없어요. 이름,이메일,권한 형식으로 넣어 주세요.'); return; }
     const merged = new Map(draft.members.filter((m) => m.email.trim()).map((m) => [m.email.trim().toLowerCase(), m]));
-    imported.forEach((m) => merged.set(m.email, { ...(merged.get(m.email) || {}), ...m }));
+    imported.forEach((m) => merged.set(m.email, m));
     set({ members: [...merged.values()] });
     setImportText('');
     setError('');
   };
   const exportMembers = () => {
-    const csv = '이름,이메일,권한,학급\n' + draft.members.filter((m) => m.email.trim())
-      .map((m) => `${m.name},${m.email},${m.role},${draft.classes.find((c) => c.id === m.classId)?.label || ''}`).join('\n');
+    const csv = '이름,이메일,권한\n' + draft.members.filter((m) => m.email.trim())
+      .map((m) => `${m.name},${m.email},${m.role}`).join('\n');
     const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url; a.download = '온라인교무실-교직원명단.csv'; a.click();
@@ -1489,10 +1462,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
     const classes = draft.classes.filter((c) => c.label.trim());
     const rooms = draft.rooms.map((r) => r.trim()).filter(Boolean);
     const members = draft.members.filter((m) => m.email.trim() || m.name.trim())
-      .map((m) => ({
-        name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role,
-        classId: draft.classes.some((c) => c.id === m.classId && c.label.trim()) ? m.classId : '',
-      }));
+      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role, ...(m.classId ? { classId: m.classId } : {}) }));
     const admins = members.filter((m) => m.role === 'admin')
       .map((m) => ({ name: m.name, email: m.email }));
     const cleanFolders = folders.filter((f) => f.name.trim() || f.url.trim());
@@ -1794,11 +1764,6 @@ function SettingsModal({ data, actions, mode, onClose }) {
                   <option value="teacher">교직원</option>
                   <option value="admin">관리자</option>
                 </select>
-                <select value={draft.classes.some((c) => c.id === m.classId) ? m.classId : ''} aria-label="담당 학급"
-                  onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, classId: e.target.value } : x)) })}>
-                  <option value="">담당 학급 없음</option>
-                  {draft.classes.filter((c) => c.label.trim()).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-                </select>
               </span>
               <button type="button" className="btn btn-mini"
                 onClick={() => set({ members: draft.members.filter((_, j) => j !== i) })}>삭제</button>
@@ -1806,7 +1771,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
           ))}
           <button type="button" className="btn btn-small settings-add"
             onClick={() => set({ members: [...draft.members, { name: '', email: '', role: 'teacher' }] })}>교직원 추가</button>
-          <p className="hint settings-note">일괄 가져오기: 한 줄에 이름,이메일,권한(admin 또는 teacher),학급(선택). 엑셀에서 복사한 표도 붙여넣을 수 있어요. 같은 이메일은 새 값으로 교체돼요.</p>
+          <p className="hint settings-note">일괄 가져오기: 한 줄에 이름,이메일,권한(admin 또는 teacher). 엑셀에서 복사한 표도 붙여넣을 수 있어요. 같은 이메일은 새 값으로 교체돼요.</p>
           <textarea value={importText} rows={4} placeholder={'홍길동,hong@school.kr,teacher\n김영희,kim@school.kr,admin'}
             aria-label="교직원 명단 일괄 가져오기" onChange={(e) => setImportText(e.target.value)} />
           <div className="settings-row">
