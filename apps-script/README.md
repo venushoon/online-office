@@ -43,7 +43,7 @@ Firestore로 동기화돼요.
    ```json
    "oauthScopes": [
      "https://www.googleapis.com/auth/datastore",
-     "https://www.googleapis.com/auth/drive.readonly"
+     "https://www.googleapis.com/auth/drive"
    ]
    ```
 

@@ -18,7 +18,7 @@
  *           지역·격자·학교 코드는 대시보드 설정(settings/app의 publicData)을 읽고,
  *           없으면 WEATHER_NX / WEATHER_NY / UV_AREA_NO / AIR_SIDO_NAME /
  *           NEIS_OFFICE_CODE / NEIS_SCHOOL_CODE 속성을 씁니다.
- * 2. appsscript.json에 oauthScopes 추가 (datastore, drive.readonly)
+ * 2. appsscript.json에 oauthScopes 추가 (datastore, drive)
  * 3. OAuth2 라이브러리 추가 + authorizeWorks 실행해 웍스 인증
  * 4. installSyncTriggers()를 한 번 실행해 시간 트리거 설치
  *
@@ -602,12 +602,19 @@ function doPost(e) {
     var bytes = Utilities.base64Decode(match[2]);
     if (bytes.length > 20 * 1024 * 1024) throw new Error('20MB를 넘는 파일은 첨부할 수 없어요.');
     var blob = Utilities.newBlob(bytes, body.type || match[1], body.name || '첨부');
-    var file = DriveApp.getFolderById(body.folderId).createFile(blob);
-    try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+    var folderId = props.getProperty('ATTACHMENT_FOLDER_ID') || body.folderId;
+    var file = DriveApp.getFolderById(folderId).createFile(blob);
+    if (/^image\//.test(body.type || match[1])) {
+      try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+    }
     return ContentService.createTextOutput(JSON.stringify({ ok: true, url: file.getUrl() }))
       .setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+function authorizeDrive() {
+  DriveApp.getRootFolder().getName();
 }

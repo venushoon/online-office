@@ -74,7 +74,8 @@ function confirmDelete(actions, collection, id, label = '이 항목') {
   if (window.confirm(`${label} 삭제할까요?`)) actions.deleteItem(collection, id);
 }
 /* ---------- 첨부 (사진·파일·링크) ---------- */
-function driveThumb(url) {
+function driveThumb(url, name = '') {
+  if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(name)) return '';
   const m = String(url || '').match(/\/d\/([A-Za-z0-9_-]+)/);
   return m ? `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1600` : '';
 }
@@ -93,8 +94,8 @@ function AttachmentList({ attachments, compact = false }) {
       <div className="attachments compact">
         {attachments.map((a) => (
           <div key={a.id} className="attach-row">
-            {a.kind === 'photo' || driveThumb(a.url) ? (
-              <button type="button" className="attach-file-link" title={`${a.name} 크게 보기`} onClick={() => setLightbox({ ...a, dataUrl: a.dataUrl || driveThumb(a.url) })}>
+            {a.kind === 'photo' || driveThumb(a.url, a.name) ? (
+              <button type="button" className="attach-file-link" title={`${a.name} 크게 보기`} onClick={() => setLightbox({ ...a, dataUrl: a.dataUrl || driveThumb(a.url, a.name) })}>
                 🖼 {a.name}
               </button>
             ) : a.kind === 'link' ? (
@@ -111,7 +112,7 @@ function AttachmentList({ attachments, compact = false }) {
               <img src={lightbox.dataUrl} alt={lightbox.name} />
               <figcaption>
                 <span>{lightbox.name}</span>
-                <a href={lightbox.dataUrl} download={lightbox.name}>내려받기</a>
+                <a href={lightbox.url || lightbox.dataUrl} target="_blank" rel="noreferrer">원본 열기</a>
                 <button type="button" className="btn btn-mini" onClick={() => setLightbox(null)}>닫기</button>
               </figcaption>
             </figure>
@@ -120,8 +121,8 @@ function AttachmentList({ attachments, compact = false }) {
       </div>
     );
   }
-  const photos = attachments.filter((a) => a.kind === 'photo' || driveThumb(a.url));
-  const rest = attachments.filter((a) => !(a.kind === 'photo' || driveThumb(a.url)));
+  const photos = attachments.filter((a) => a.kind === 'photo' || driveThumb(a.url, a.name));
+  const rest = attachments.filter((a) => !(a.kind === 'photo' || driveThumb(a.url, a.name)));
   return (
     <div className="attachments">
       {photos.length > 0 && (
@@ -129,9 +130,9 @@ function AttachmentList({ attachments, compact = false }) {
           {photos.map((a) => (
             <button
               key={a.id} type="button" className="attach-thumb"
-              title={`${a.name} 크게 보기`} onClick={() => setLightbox({ ...a, dataUrl: a.dataUrl || driveThumb(a.url) })}
+              title={`${a.name} 크게 보기`} onClick={() => setLightbox({ ...a, dataUrl: a.dataUrl || driveThumb(a.url, a.name) })}
             >
-              <img src={a.dataUrl || driveThumb(a.url)} alt={a.name} loading="lazy" />
+              <img src={a.dataUrl || driveThumb(a.url, a.name)} alt={a.name} loading="lazy" />
             </button>
           ))}
         </div>
@@ -152,7 +153,7 @@ function AttachmentList({ attachments, compact = false }) {
             <img src={lightbox.dataUrl} alt={lightbox.name} />
             <figcaption>
               <span>{lightbox.name}</span>
-              <a href={lightbox.dataUrl} download={lightbox.name}>내려받기</a>
+              <a href={lightbox.url || lightbox.dataUrl} target="_blank" rel="noreferrer">원본 열기</a>
               <button type="button" className="btn btn-mini" onClick={() => setLightbox(null)}>닫기</button>
             </figcaption>
           </figure>
@@ -173,7 +174,7 @@ function AttachmentPicker({ attachments, onChange, settings }) {
 
   const addAttachments = (next) => {
     const merged = [...attachments, ...next];
-    const problem = scriptMode ? '' : validateAttachments(merged);
+    const problem = scriptMode ? (merged.length > 6 ? '첨부는 항목당 6개까지 가능해요.' : '') : validateAttachments(merged);
     if (problem) { setError(problem); return false; }
     setError('');
     onChange(merged);
@@ -671,10 +672,16 @@ function ItemModal({ modal, data, actions, settings, classes, today, getIdToken,
         const idToken = await getIdToken();
         const folderId = driveFolderId(settings.attachmentFolder);
         const uploaded = [];
-        for (const a of payload.attachments) {
-          uploaded.push(a.pendingDrive
-            ? await uploadViaAppsScript(a, settings.uploadUrl, folderId, idToken)
-            : a);
+        try {
+          for (const a of payload.attachments) {
+            uploaded.push(a.pendingDrive
+              ? await uploadViaAppsScript(a, settings.uploadUrl, folderId, idToken)
+              : a);
+          }
+        } catch (err) {
+          const done = new Map(uploaded.map((a) => [a.id, a]));
+          set({ attachments: form.attachments.map((a) => done.get(a.id) || a) });
+          throw err;
         }
         payload = { ...payload, attachments: uploaded };
       }
@@ -1488,7 +1495,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
             <input value={draft.attachmentFolder} placeholder="비워 두면 첨부가 문서에 직접 저장돼요"
               onChange={(e) => set({ attachmentFolder: e.target.value })} />
           </label>
-          <p className="hint">지정하면 사진·파일 첨부가 이 폴더에 자동으로 올라가고 링크로 붙어요. 선생님 계정에 폴더 편집 권한이 있어야 해요.</p>
+          <p className="hint">첨부 폴더 링크예요. 업로드 주소와 함께 지정하면 등록할 때 이 폴더에 저장돼요.</p>
           <label className="field-label">첨부 업로드 주소 (Apps Script 웹 앱 주소)
             <input value={draft.uploadUrl} placeholder="https://script.google.com/macros/s/.../exec"
               onChange={(e) => set({ uploadUrl: e.target.value })} />
