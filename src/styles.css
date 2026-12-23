@@ -24,7 +24,7 @@ body {
   line-height: 1.45;
 }
 
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
   outline: 2px solid var(--today);
   outline-offset: 2px;
@@ -175,7 +175,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .notice.pinned { background: var(--today-bg); border-left: 4px solid var(--today); }
 .notice-text { flex: 1; min-width: 0; }
 .notice-text strong, .notice-text p { overflow-wrap: anywhere; word-break: break-word; }
-.notice-text p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+.notice-text p { margin: 2px 0 0; color: var(--muted); font-size: 14px; white-space: pre-wrap; }
 
 .task { padding: 10px 0; border-top: 1px dashed var(--line); }
 .task:first-of-type { border-top: 0; }
@@ -567,7 +567,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .modal-x:hover { color: var(--ink); background: var(--chip-bg); }
 .modal-body { padding: 16px 20px 20px; }
 .modal-form { display: flex; flex-direction: column; gap: 10px; }
-.modal-form input, .modal-form select {
+.modal-form input, .modal-form select, .modal-form textarea {
   border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; width: 100%;
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }

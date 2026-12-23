@@ -45,6 +45,17 @@ export function formatFullDate(iso) {
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${dow}요일`;
 }
 
+// 행사 동기화가 멈췄는지: 평일 근무 시간에 마지막 동기화가 3시간 넘게 지났을 때만 true.
+// 밤사이에는 동기화가 없으므로 아침 7시부터 센다 (첫 동기화 전 오경보 방지)
+export function isSyncStale(lastSync, now = new Date()) {
+  const day = now.getDay();
+  if (day === 0 || day === 6 || now.getHours() >= 18) return false;
+  const m = String(lastSync || '').match(/(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
+  const last = m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]).getTime() : 0;
+  const morning = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 7).getTime();
+  return now.getTime() - Math.max(last, morning) > 3 * 3600000;
+}
+
 export function uid() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }

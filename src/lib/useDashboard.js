@@ -114,6 +114,8 @@ export function useDashboard() {
   useEffect(() => {
     if (mode !== 'firebase') return undefined;
     let unsubs = [];
+    let dataUnsubs = [];
+    const stopData = () => { dataUnsubs.forEach((fn) => fn()); dataUnsubs = []; };
     let unsubAuthRef = null;
     let cancelled = false;
 
@@ -126,58 +128,69 @@ export function useDashboard() {
       const unsubAuth = onAuthStateChanged(auth, (u) => {
         unsubs.forEach((fn) => fn());
         unsubs = [];
+        stopData();
         setUser(u);
         setMember(null);
         setAuthError('');
         if (!u) { setData(null); return; }
         const stillCurrent = () => !cancelled && auth.currentUser?.uid === u.uid;
 
-        // 허용 명단: members/{이메일}
-        unsubs.push(onSnapshot(doc(db, 'members', u.email), (snap) => {
+        // 허용 명단: members/{이메일}. 명단에 있을 때만 자료를 구독한다.
+        // (권한 오류가 난 구독은 되살아나지 않으므로, 나중에 등록돼도 바로 열리게 하려면 이 순서여야 함)
+        // 연결이 안 되면 빈 캐시가 '문서 없음'으로 오므로 서버 응답일 때만 미등록으로 본다.
+        unsubs.push(onSnapshot(doc(db, 'members', u.email), { includeMetadataChanges: true }, (snap) => {
           if (cancelled) return;
           if (snap.exists()) {
             setMember({ email: u.email, ...snap.data() });
-            setAuthError('');
-          } else {
-            setMember(null);
-            setAuthError('허용 명단(members)에 등록되지 않은 계정이에요. 관리자에게 등록을 요청해 주세요.');
+            if (!dataUnsubs.length) { setAuthError(''); startData(); }
+            return;
           }
+          if (snap.metadata.fromCache) {
+            setAuthError('서버에 연결하지 못해 명단을 확인하지 못했어요. 인터넷 연결을 확인해 주세요. 연결되면 자동으로 열려요.');
+            return;
+          }
+          stopData();
+          setData(null);
+          setMember(null);
+          setAuthError('교직원 명단에 등록되지 않은 계정이에요. 위 이메일이 학교 계정이 맞는지 확인해 주세요. 맞다면 관리자에게 등록을 요청해 주세요.');
         }, (e) => { if (stillCurrent()) setAuthError(`명단 확인 실패: ${e.message}`); }));
 
-        const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS), publicData: null };
-        COLLECTIONS.forEach((name) => {
-          next[name] = [];
-          unsubs.push(onSnapshot(collection(db, name), (snap) => {
+        const startData = () => {
+          const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS), publicData: null };
+          COLLECTIONS.forEach((name) => {
+            next[name] = [];
+            dataUnsubs.push(onSnapshot(collection(db, name), (snap) => {
+              if (cancelled) return;
+              next[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+              setData({ ...next });
+            }, (e) => { if (stillCurrent()) setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`); }));
+          });
+          dataUnsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
             if (cancelled) return;
-            next[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            const saved = snap.exists() ? snap.data() : {};
+            next.settings = {
+              ...structuredClone(DEFAULT_SETTINGS), ...saved,
+              publicData: { ...structuredClone(DEFAULT_SETTINGS.publicData), ...(saved.publicData || {}) },
+            };
             setData({ ...next });
-          }, (e) => { if (stillCurrent()) setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`); }));
-        });
-        unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
-          if (cancelled) return;
-          const saved = snap.exists() ? snap.data() : {};
-          next.settings = {
-            ...structuredClone(DEFAULT_SETTINGS), ...saved,
-            publicData: { ...structuredClone(DEFAULT_SETTINGS.publicData), ...(saved.publicData || {}) },
-          };
-          setData({ ...next });
-        }, () => { /* 설정 문서가 아직 없을 수 있음 */ }));
-        // 공공데이터(날씨·대기질·급식): Apps Script가 publicData/today에 써 줌
-        unsubs.push(onSnapshot(doc(db, 'publicData', 'today'), (snap) => {
-          if (cancelled) return;
-          next.publicData = snap.exists() ? snap.data() : null;
-          setData({ ...next });
-        }, () => { /* 공공데이터 문서가 아직 없을 수 있음 */ }));
-        unsubs.push(onSnapshot(doc(db, 'meta', 'sync'), (snap) => {
-          if (cancelled) return;
-          next.lastSync = snap.exists() ? (snap.data().lastSyncAt || '') : '';
-          setData({ ...next });
-        }, () => { /* 동기화 문서가 아직 없을 수 있음 */ }));
+          }, () => { /* 설정 문서가 아직 없을 수 있음 */ }));
+          // 공공데이터(날씨·대기질·급식): Apps Script가 publicData/today에 써 줌
+          dataUnsubs.push(onSnapshot(doc(db, 'publicData', 'today'), (snap) => {
+            if (cancelled) return;
+            next.publicData = snap.exists() ? snap.data() : null;
+            setData({ ...next });
+          }, () => { /* 공공데이터 문서가 아직 없을 수 있음 */ }));
+          dataUnsubs.push(onSnapshot(doc(db, 'meta', 'sync'), (snap) => {
+            if (cancelled) return;
+            next.lastSync = snap.exists() ? (snap.data().lastSyncAt || '') : '';
+            setData({ ...next });
+          }, () => { /* 동기화 문서가 아직 없을 수 있음 */ }));
+        };
       });
       unsubAuthRef = unsubAuth;
     })();
 
-    return () => { cancelled = true; unsubs.forEach((fn) => fn()); unsubAuthRef?.(); };
+    return () => { cancelled = true; unsubs.forEach((fn) => fn()); stopData(); unsubAuthRef?.(); };
   }, [mode]);
 
   const signIn = useCallback(async () => {

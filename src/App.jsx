@@ -5,7 +5,7 @@ import { useDashboard } from './lib/useDashboard.js';
 import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
   DAY_NAMES, todayISO, weekDates, monthCells, addDays,
-  formatKoreanDate, formatFullDate,
+  formatKoreanDate, formatFullDate, isSyncStale,
 } from './lib/date.js';
 import {
   MAX_PHOTOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
@@ -71,8 +71,21 @@ function Panel({ title, badge, children, action, className = '' }) {
     </section>
   );
 }
-function confirmDelete(actions, collection, id, label = '이 항목') {
-  if (window.confirm(`${label} 삭제할까요?`)) actions.deleteItem(collection, id);
+async function confirmDelete(actions, collection, id, label = '이 항목') {
+  if (!window.confirm(`${label} 삭제할까요?`)) return;
+  try { await actions.deleteItem(collection, id); }
+  catch (err) { window.alert(`삭제하지 못했어요: ${err.message}`); }
+}
+// 화면을 켜 둔 채로도 경고가 뜨도록 스스로 1분마다 다시 확인한다
+function SyncWarning({ lastSync }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(id);
+  }, []);
+  return isSyncStale(lastSync, now)
+    ? <p className="error banner">행사 동기화가 3시간 넘게 안 됐어요. Apps Script 실행 기록을 확인해 주세요.</p>
+    : null;
 }
 /* ---------- 선생님별 확인 ---------- */
 // who: { me: 내 이메일, roster: [{id, name}], isAdmin }
@@ -278,8 +291,7 @@ function AttachmentPicker({ attachments, onChange, settings }) {
     try {
       const compressed = [];
       for (const file of files.slice(0, room)) compressed.push(scriptMode ? { ...(await compressPhoto(file, 800 * 1024)), pendingDrive: true } : await compressPhoto(file));
-      if (files.length > room) setError(`사진은 ${MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.`);
-      addAttachments(compressed);
+      if (addAttachments(compressed) && files.length > room) setError(`사진은 ${MAX_PHOTOS}장까지라 앞의 ${room}장만 넣었어요.`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -602,15 +614,7 @@ export default function App() {
         </div>
       </header>
 
-      {mode === 'firebase' && (() => {
-        const m = String(data.lastSync || '').match(/(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/);
-        const now = new Date();
-        const stale = !m || (now - new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5])) > 3 * 3600000;
-        const workTime = now.getDay() >= 1 && now.getDay() <= 5 && now.getHours() >= 7 && now.getHours() < 18;
-        return stale && workTime
-          ? <p className="error banner">행사 동기화가 3시간 넘게 안 됐어요. Apps Script 실행 기록을 확인해 주세요.</p>
-          : null;
-      })()}
+      {mode === 'firebase' && <SyncWarning lastSync={data.lastSync} />}
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
       {storageError && <p className="error banner">{storageError}</p>}
 
@@ -838,7 +842,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
       <form className="modal-form" onSubmit={submit}>
         {kind === 'notices' && (<>
           <input autoFocus value={form.title} required placeholder="공지 제목" onChange={(e) => set({ title: e.target.value })} />
-          <input value={form.body} placeholder="내용 (선택)" onChange={(e) => set({ body: e.target.value })} />
+          <textarea value={form.body} rows={5} placeholder="내용 (선택)" onChange={(e) => set({ body: e.target.value })} />
           <label className="check-toggle">
             <input type="checkbox" checked={form.pinned} onChange={(e) => set({ pinned: e.target.checked })} />
             맨 위에 고정
@@ -1038,7 +1042,10 @@ function SubmissionChips({ task, actions, classes, myClass }) {
           <button
             key={c.id} type="button" title="눌러서 제출 상태 바꾸기"
             className={`chip${submitted ? ' done' : ''}${c.id === myClass ? ' mine' : ''}`}
-            onClick={() => actions.toggleSubmission(task, c.id)}
+            onClick={async () => {
+              try { await actions.toggleSubmission(task, c.id); }
+              catch (err) { window.alert(`제출 상태를 바꾸지 못했어요: ${err.message}`); }
+            }}
           >
             {submitted ? '✓ ' : ''}{c.label}
           </button>
@@ -1050,9 +1057,14 @@ function SubmissionChips({ task, actions, classes, myClass }) {
 
 /* ---------- 학교 행사: 요일 | 행사명 | 할일 | 공문 안내 ---------- */
 function EventsPanel({ data, actions, openModal, settings, classes, myClass, who, today, mode }) {
-  const [eventMode, setEventMode] = useState(settings.defaultEventView === 'month' ? 'month' : 'week');
+  // 직접 고르기 전에는 설정의 기본 보기를 따른다 (설정이 화면보다 늦게 도착해도 반영)
+  const [pickedMode, setEventMode] = useState(null);
+  const eventMode = pickedMode || (settings.defaultEventView === 'month' ? 'month' : 'week');
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [anchor, setAnchor] = useState(today);
+  // 다른 주를 보고 있지 않으면 오늘을 따라간다 (켜 둔 화면이 지난주에 머물지 않게)
+  const [pickedAnchor, setPickedAnchor] = useState(null);
+  const anchor = pickedAnchor || today;
+  const setAnchor = (date) => setPickedAnchor(date === today ? null : date);
   const addMenuRef = useRef(null);
   useEffect(() => {
     if (!addMenuOpen) return undefined;
@@ -1317,7 +1329,7 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
       title="특별실 예약현황판"
       action={(
         <span className="head-actions">
-          <input type="date" className="date-input" value={date} onChange={(e) => { setTouched(true); setDate(e.target.value); }} aria-label="예약 날짜" />
+          <input type="date" className="date-input" value={date} onChange={(e) => { setTouched(e.target.value !== today); setDate(e.target.value); }} aria-label="예약 날짜" />
           <button type="button" className="btn btn-small" onClick={() => openModal('reservations', null, { date })}>예약하기</button>
         </span>
       )}
