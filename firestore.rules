@@ -63,6 +63,18 @@ service cloud.firestore {
             && (data.attachments.size() < 6 || validAttachment(data.attachments[5])));
     }
 
+    // 선생님별 확인(confirmations: {이메일: 시각}): 내 칸만 바꿀 수 있음.
+    // 내용이 바뀌어 다시 확인받을 때처럼 전체를 비우는 것은 허용
+    function validConfirmations() {
+      let before = resource.data.get('confirmations', {});
+      let after = request.resource.data.get('confirmations', {});
+      return after.size() == 0
+        || after.diff(before).affectedKeys().hasOnly([request.auth.token.email]);
+    }
+    function noConfirmations() {
+      return request.resource.data.get('confirmations', {}).size() == 0;
+    }
+
     // 명단: 본인 문서와 전체 명단은 구성원만 읽기, 수정은 admin만
     match /members/{email} {
       allow read: if isMember() || (signedIn() && request.auth.token.email == email);
@@ -103,17 +115,20 @@ service cloud.firestore {
     // 할일·공지·공문: 구성원 전원 쓰기 (첨부 검증 포함)
     match /tasks/{id} {
       allow read: if isMember();
-      allow create, update: if isMember() && validAttachments(request.resource.data);
+      allow create: if isMember() && validAttachments(request.resource.data) && noConfirmations();
+      allow update: if isMember() && validAttachments(request.resource.data) && validConfirmations();
       allow delete: if isMember();
     }
     match /notices/{id} {
       allow read: if isMember();
-      allow create, update: if isMember() && validAttachments(request.resource.data);
+      allow create: if isMember() && validAttachments(request.resource.data) && noConfirmations();
+      allow update: if isMember() && validAttachments(request.resource.data) && validConfirmations();
       allow delete: if isMember();
     }
     match /documents/{id} {
       allow read: if isMember();
-      allow create, update: if isMember() && validAttachments(request.resource.data);
+      allow create: if isMember() && validAttachments(request.resource.data) && noConfirmations();
+      allow update: if isMember() && validAttachments(request.resource.data) && validConfirmations();
       allow delete: if isMember();
     }
     // 출장·회의록·특별실 예약: 구성원 전원 쓰기

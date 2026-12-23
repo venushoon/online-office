@@ -115,16 +115,20 @@ function syncAllToDashboard(e) {
     var hour = Number(Utilities.formatDate(new Date(), 'Asia/Seoul', 'H'));
     if (hour < 7 || hour > 18) return;
   }
-  var events = fetchWorksEvents_();
-  syncEventsToFirestore(events);
-  syncDriveFoldersToFirestore();
-  try {
-    syncPublicDataToFirestore();
-  } catch (err) {
-    // 공공데이터 실패가 행사 동기화를 막지 않게 기록만 남김
-    Logger.log('공공데이터 동기화 실패: ' + err.message);
-  }
-  writeSyncMeta_();
+  // 하나가 실패해도 나머지는 계속한다. 마지막 동기화 시각은 행사 동기화가 성공했을 때만 갱신.
+  var errors = [];
+  var step = function (name, fn) {
+    try { fn(); }
+    catch (err) { errors.push(name + ' 실패: ' + maskKeys_(err.message)); Logger.log(errors[errors.length - 1]); }
+  };
+  step('행사 동기화', function () {
+    syncEventsToFirestore(fetchWorksEvents_());
+    writeSyncMeta_();
+  });
+  step('폴더 동기화', syncDriveFoldersToFirestore);
+  step('공공데이터 동기화', syncPublicDataToFirestore);
+  // 실행 기록에 '실패'로 남겨 알아챌 수 있게 함
+  if (errors.length) throw new Error(errors.join(' / '));
 }
 
 // ------------------------------------------------------------------
@@ -147,10 +151,8 @@ function syncEventsToFirestore(events) {
   // 이번 동기화에 없는 최근 행사는 삭제 (취소·변경 반영)
   var cutoff = Utilities.formatDate(
     new Date(Date.now() - 7 * 24 * 60 * 60 * 1000), 'Asia/Seoul', 'yyyy-MM-dd');
-  firestoreListIds_('events').forEach(function (doc) {
-    if (doc.fields.date >= cutoff && !keepIds[doc.id]) {
-      firestoreDelete_('events/' + doc.id);
-    }
+  firestoreIdsSince_('events', 'date', cutoff).forEach(function (id) {
+    if (!keepIds[id]) firestoreDelete_('events/' + id);
   });
 }
 
@@ -265,6 +267,26 @@ function firestoreDelete_(path) {
   firestoreFetch_('delete', path, null);
 }
 
+/** field 값이 from 이상인 문서 ID 목록. 지난 자료가 쌓여도 최근 것만 읽는다 */
+function firestoreIdsSince_(collection, field, from) {
+  var url = firestoreBaseUrl_().replace(/\/$/, '') + ':runQuery';
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({ structuredQuery: {
+      from: [{ collectionId: collection }],
+      select: { fields: [{ fieldPath: field }] },
+      where: { fieldFilter: { field: { fieldPath: field }, op: 'GREATER_THAN_OR_EQUAL', value: { stringValue: from } } },
+    } }),
+  });
+  if (res.getResponseCode() !== 200) {
+    throw new Error('Firestore 조회 실패 (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 300));
+  }
+  return JSON.parse(res.getContentText())
+    .filter(function (row) { return row.document; })
+    .map(function (row) { return row.document.name.split('/').pop(); });
+}
+
 /** 컬렉션 문서 목록을 [{ id, fields: {키: 문자열값} }] 형태로 반환 (최대 300개) */
 function firestoreListIds_(collection) {
   var data = firestoreFetch_('get', collection + '?pageSize=300', null);
@@ -360,6 +382,16 @@ function syncPublicDataToFirestore() {
     updatedAt: Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm'),
   };
   var dataGoKrKey = props.getProperty('DATA_GO_KR_SERVICE_KEY') || '';
+  // 조회가 실패하면 오늘 앞서 받은 값을 그대로 둔다 (한 번 실패로 칸이 사라지지 않게)
+  var saved = firestoreGetDoc_('publicData/today');
+  var prev = saved && saved.date === today ? saved : {};
+  var load = function (key, label, fn) {
+    try { result[key] = fn(); Logger.log(label + ' 정상'); }
+    catch (err) {
+      if (prev[key]) result[key] = prev[key];
+      Logger.log(label + ' 불러오기 실패' + (prev[key] ? '(앞서 받은 값 유지)' : '') + ': ' + maskKeys_(err.message));
+    }
+  };
 
   // 날씨: 기상청 단기예보/초단기실황 (격자는 설정 우선, 없으면 스크립트 속성)
   var nx = cfg.gridX || props.getProperty('WEATHER_NX');
@@ -367,37 +399,48 @@ function syncPublicDataToFirestore() {
   var kmaKey = props.getProperty('KMA_SERVICE_KEY') || dataGoKrKey;
   var uvAreaNo = cfg.uvAreaNo || props.getProperty('UV_AREA_NO');
   if (cfg.showWeather !== false && kmaKey && nx && ny) {
-    try { result.weather = fetchKmaWeather_(kmaKey, nx, ny, uvAreaNo); }
-    catch (err) { Logger.log('날씨 불러오기 실패: ' + err.message); }
-  }
+    load('weather', '날씨', function () { return fetchKmaWeather_(kmaKey, nx, ny, uvAreaNo); });
+  } else Logger.log('날씨 건너뜀: 설정에서 껐거나 키·격자 값이 없음');
 
   // 대기질: 에어코리아 시도별 실시간 (지역명은 설정 우선)
   var sido = cfg.regionName || props.getProperty('AIR_SIDO_NAME');
   var airKey = props.getProperty('AIRKOREA_SERVICE_KEY') || dataGoKrKey;
   if (cfg.showAir !== false && airKey && sido) {
-    try { result.air = fetchAirKorea_(airKey, sido); }
-    catch (err) { Logger.log('대기질 불러오기 실패: ' + err.message); }
-  }
+    load('air', '대기질', function () { return fetchAirKorea_(airKey, sido); });
+  } else Logger.log('대기질 건너뜀: 설정에서 껐거나 키·지역명이 없음');
 
   // 급식: 나이스 급식식단정보 (학교 코드는 설정 우선)
   var officeCode = cfg.educationOfficeCode || props.getProperty('NEIS_OFFICE_CODE');
   var schoolCode = cfg.schoolCode || props.getProperty('NEIS_SCHOOL_CODE');
   var neisKey = props.getProperty('NEIS_API_KEY');
   if (cfg.showMeal !== false && neisKey && officeCode && schoolCode) {
-    try { result.meal = fetchNeisMeal_(neisKey, officeCode, schoolCode, today); }
-    catch (err) { Logger.log('급식 불러오기 실패: ' + err.message); }
-  }
+    load('meal', '급식', function () { return fetchNeisMeal_(neisKey, officeCode, schoolCode, today); });
+  } else Logger.log('급식 건너뜀: 설정에서 껐거나 키·학교 코드가 없음');
 
   firestorePatch_('publicData/today', result);
 }
 
+/** 오류 문구에 섞인 인증키를 가린다 (실행 기록을 공유해도 키가 드러나지 않게) */
+function maskKeys_(text) {
+  return String(text).replace(/((?:serviceKey|KEY|key)=)[^&\s]+/g, '$1***');
+}
+
+/** JSON 조회. 공공데이터 서버가 가끔 끊겨서 한 번 더 시도한다 */
 function fetchJson_(url) {
-  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-  var code = res.getResponseCode();
-  if (code < 200 || code >= 300) {
-    throw new Error('HTTP ' + code + ': ' + res.getContentText().slice(0, 200));
+  var lastError;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    if (attempt) Utilities.sleep(1500);
+    try {
+      var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+      var code = res.getResponseCode();
+      var text = res.getContentText();
+      if (code < 200 || code >= 300) throw new Error('HTTP ' + code + ': ' + text.slice(0, 200));
+      // 키 오류 등은 200이어도 XML로 온다. 원인을 알 수 있게 앞부분을 남김
+      try { return JSON.parse(text); }
+      catch (e) { throw new Error('JSON이 아닌 응답: ' + text.slice(0, 300)); }
+    } catch (err) { lastError = err; }
   }
-  return JSON.parse(res.getContentText());
+  throw lastError;
 }
 
 function kmaItems_(json) {
@@ -450,6 +493,20 @@ function fetchKmaWeather_(serviceKey, nx, ny, uvAreaNo) {
     }
   });
 
+  // 오늘 최저(06시)·최고(15시)는 그 시각이 지난 뒤의 발표에는 없으므로 새벽 2시 발표에서 채운다
+  var clock = Number(Utilities.formatDate(now, 'Asia/Seoul', 'HHmm'));
+  if ((tmn == null || tmx == null) && clock >= 215) {
+    try {
+      kmaItems_(fetchJson_(base + 'getVilageFcst?serviceKey=' + key +
+        '&numOfRows=1000&pageNo=1&dataType=JSON&base_date=' + today + '&base_time=0200' +
+        '&nx=' + nx + '&ny=' + ny)).forEach(function (it) {
+        if (it.fcstDate !== today) return;
+        if (it.category === 'TMN' && tmn == null) tmn = Number(it.fcstValue);
+        if (it.category === 'TMX' && tmx == null) tmx = Number(it.fcstValue);
+      });
+    } catch (err) { Logger.log('최저·최고 기온 불러오기 실패: ' + maskKeys_(err.message)); }
+  }
+
   var pty = String(obs.PTY == null ? '0' : obs.PTY);
   var condition = pty === '1' || pty === '5' ? '비'
     : pty === '2' || pty === '6' ? '비/눈'
@@ -459,6 +516,7 @@ function fetchKmaWeather_(serviceKey, nx, ny, uvAreaNo) {
     : String(sky) === '3' ? '구름많음'
     : '맑음';
   var temp = obs.T1H != null ? Number(obs.T1H) : tmp;
+  if (temp == null) throw new Error('자료 없음: ' + JSON.stringify([ncst, fcst]).slice(0, 300));
   var humidity = obs.REH != null ? Math.round(Number(obs.REH)) : null;
   var windSpeed = obs.WSD != null ? Math.round(Number(obs.WSD) * 10) / 10 : null;
   var weather = {
@@ -475,7 +533,7 @@ function fetchKmaWeather_(serviceKey, nx, ny, uvAreaNo) {
   // 자외선: 생활기상지수 (행정구역코드가 있을 때만, 실패해도 날씨 나머지는 유지)
   if (uvAreaNo) {
     try { weather.uvIndex = fetchUvIndex_(serviceKey, uvAreaNo, now); }
-    catch (err) { Logger.log('자외선 불러오기 실패: ' + err.message); }
+    catch (err) { Logger.log('자외선 불러오기 실패: ' + maskKeys_(err.message)); }
   }
   return weather;
 }
@@ -521,6 +579,8 @@ function fetchAirKorea_(serviceKey, sidoName) {
     '&returnType=json&numOfRows=200&pageNo=1&ver=1.3' +
     '&sidoName=' + encodeURIComponent(sidoName));
   var items = (json.response && json.response.body && json.response.body.items) || [];
+  // 빈 응답은 실패로 다뤄 앞서 받은 값을 지우지 않게 한다
+  if (!items.length) throw new Error('자료 없음: ' + JSON.stringify(json).slice(0, 200));
   // 항목별 평균: 미세먼지·초미세먼지는 ㎍/㎥, 오존·이산화질소는 ppm으로 와서 ppb로 환산
   var collect = function (field, scale) {
     var values = [];
@@ -602,7 +662,9 @@ function doPost(e) {
     var bytes = Utilities.base64Decode(match[2]);
     if (bytes.length > 20 * 1024 * 1024) throw new Error('20MB를 넘는 파일은 첨부할 수 없어요.');
     var blob = Utilities.newBlob(bytes, body.type || match[1], body.name || '첨부');
-    var folderId = props.getProperty('ATTACHMENT_FOLDER_ID') || body.folderId;
+    // 저장 폴더는 관리자 설정에서만 정한다 (요청에 담긴 폴더는 믿지 않음)
+    var folderId = props.getProperty('ATTACHMENT_FOLDER_ID') || attachmentFolderId_();
+    if (!folderId) throw new Error('첨부 폴더가 설정되지 않았어요. 관리자 설정을 확인해 주세요.');
     var file = DriveApp.getFolderById(folderId).createFile(blob);
     if (/^image\//.test(body.type || match[1])) {
       try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
@@ -613,6 +675,13 @@ function doPost(e) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+}
+
+/** 대시보드 설정(settings/app)의 첨부 폴더 링크에서 폴더 ID를 꺼낸다 */
+function attachmentFolderId_() {
+  var raw = String((firestoreGetDoc_('settings/app') || {}).attachmentFolder || '').trim();
+  var match = raw.match(/folders\/([A-Za-z0-9_-]+)/) || raw.match(/[?&]id=([A-Za-z0-9_-]+)/);
+  return match ? match[1] : raw;
 }
 
 function authorizeDrive() {

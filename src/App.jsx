@@ -8,7 +8,7 @@ import {
   formatKoreanDate, formatFullDate, isSyncStale,
 } from './lib/date.js';
 import {
-  MAX_PHOTOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
+  MAX_PHOTOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_DRIVE_FILE_BYTES,
   formatBytes, attachmentsBytes, validateAttachments, driveFolderId, rawFileAttachment, uploadViaAppsScript,
   compressPhoto, fileToAttachment, linkToAttachment,
 } from './lib/attachments.js';
@@ -341,7 +341,7 @@ function AttachmentPicker({ attachments, onChange, settings }) {
         </label>
         <button type="button" className="btn btn-small" onClick={() => setLinkOpen(!linkOpen)}>링크 첨부</button>
         {busy && <span className="attach-note">첨부 준비 중…</span>}
-        {total > 0 && <span className="attach-note">{formatBytes(total)} / {formatBytes(MAX_TOTAL_BYTES)}</span>}
+        {total > 0 && <span className="attach-note">{formatBytes(total)}{scriptMode ? '' : ` / ${formatBytes(MAX_TOTAL_BYTES)}`}</span>}
       </div>
       {linkOpen && (
         <div className="attach-link-form">
@@ -365,8 +365,9 @@ function AttachmentPicker({ attachments, onChange, settings }) {
         </ul>
       )}
       <p className="attach-note">
-        사진은 자동으로 줄여서 저장해요(최대 {MAX_PHOTOS}장). 파일은 {formatBytes(MAX_FILE_BYTES)} 이하만 직접 첨부되고,
-        큰 파일은 공유드라이브에 올리고 링크로 첨부해 주세요.
+        {scriptMode
+          ? `사진(최대 ${MAX_PHOTOS}장)과 파일(${formatBytes(MAX_DRIVE_FILE_BYTES)} 이하)은 학교 드라이브에 저장돼요. 사진은 링크를 아는 사람이면 누구나 볼 수 있고 글을 지워도 드라이브에 남으니, 학생 얼굴이나 개인정보가 담긴 사진은 올리지 마세요.`
+          : `사진은 자동으로 줄여서 저장해요(최대 ${MAX_PHOTOS}장). 파일은 ${formatBytes(MAX_FILE_BYTES)} 이하만 직접 첨부되고, 큰 파일은 공유드라이브에 올리고 링크로 첨부해 주세요.`}
       </p>
       {error && <p className="error">{error}</p>}
     </div>
@@ -458,9 +459,8 @@ function PublicDataBar({ publicData, settings, today }) {
             </span>
           </div>
           <div className="strip-sub">
-            {weather.minTemp != null || weather.maxTemp != null
-              ? `최저 ${weather.minTemp ?? '–'}° · 최고 ${weather.maxTemp ?? '–'}°`
-              : ''}
+            {[['최저', weather.minTemp], ['최고', weather.maxTemp]]
+              .filter(([, v]) => v != null).map(([label, v]) => `${label} ${v}°`).join(' · ')}
           </div>
         </section>
       )}
