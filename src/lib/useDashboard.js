@@ -1,10 +1,19 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { isFirebaseConfigured, loadFirebase } from './firebase.js';
 import { makeSeed, DEFAULT_SETTINGS, DEFAULT_PERIODS } from './seed.js';
-import { uid } from './date.js';
+import { uid, addDays, monthCells, todayISO } from './date.js';
 
 const STORAGE_KEY = 'online-office-demo-v1';
 const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reservations', 'meetings', 'driveFolders', 'members'];
+
+// 자료가 쌓여도 느려지거나 무료 읽기 한도를 넘지 않도록 필요한 기간만 구독한다.
+// 다른 달을 열거나 '이전 보기'를 누르면 그 기간만 더 불러온다.
+export const OVERDUE_DAYS = 90; // 마감 지남 목록에 보여 줄 기간
+const LIST_DAYS = 120; // 공지·회의록을 처음에 보여 줄 기간
+const RESERVATION_AHEAD_DAYS = 45; // 특별실 예약을 미리 불러올 기간
+const DATE_FIELD = {
+  events: 'date', reservations: 'date', tasks: 'dueDate', documents: 'dueDate', notices: 'date', meetings: 'date',
+};
 
 function friendlyAuthError(error) {
   const code = error?.code || '';
@@ -97,6 +106,7 @@ export function useDashboard() {
   const [authError, setAuthError] = useState('');
   const [storageError, setStorageError] = useState('');
   const [data, setData] = useState(() => (mode === 'demo' ? loadDemo() : null));
+  const rangeRef = useRef(null); // 실연동 구독 기간을 넓히는 함수들
 
   // 데모: 변경 시 localStorage 저장
   useEffect(() => {
@@ -115,7 +125,7 @@ export function useDashboard() {
     if (mode !== 'firebase') return undefined;
     let unsubs = [];
     let dataUnsubs = [];
-    const stopData = () => { dataUnsubs.forEach((fn) => fn()); dataUnsubs = []; };
+    const stopData = () => { dataUnsubs.forEach((fn) => fn()); dataUnsubs = []; rangeRef.current = null; };
     let unsubAuthRef = null;
     let cancelled = false;
 
@@ -123,7 +133,7 @@ export function useDashboard() {
       const { auth, db } = await loadFirebase();
       const { onAuthStateChanged, getRedirectResult } = await import('firebase/auth');
       getRedirectResult(auth).catch((e) => setAuthError(friendlyAuthError(e)));
-      const { collection, doc, onSnapshot } = await import('firebase/firestore');
+      const { collection, doc, onSnapshot, query, where, orderBy, limit, getDocs } = await import('firebase/firestore');
 
       const unsubAuth = onAuthStateChanged(auth, (u) => {
         unsubs.forEach((fn) => fn());
@@ -157,14 +167,79 @@ export function useDashboard() {
 
         const startData = () => {
           const next = { lastSync: '', settings: structuredClone(DEFAULT_SETTINGS), publicData: null };
-          COLLECTIONS.forEach((name) => {
-            next[name] = [];
-            dataUnsubs.push(onSnapshot(collection(db, name), (snap) => {
+          COLLECTIONS.forEach((name) => { next[name] = []; });
+          next.older = {}; // 더 불러올 이전 자료가 있는지 {notices, meetings}
+
+          // 한 컬렉션을 여러 구간으로 나눠 구독하고 합친다 (새 구간만 읽으면 되도록)
+          const parts = {};
+          const watch = (name, part, ...conditions) => {
+            dataUnsubs.push(onSnapshot(query(collection(db, name), ...conditions), (snap) => {
               if (cancelled) return;
-              next[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+              (parts[name] ||= {})[part] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+              const merged = new Map(Object.values(parts[name]).flat().map((item) => [item.id, item]));
+              next[name] = [...merged.values()];
               setData({ ...next });
             }, (e) => { if (stillCurrent()) setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`); }));
-          });
+          };
+          watch('driveFolders', 'all');
+          watch('members', 'all');
+
+          const today = todayISO();
+          const from = {};
+          const extendFrom = (name, date) => {
+            if (from[name] && date >= from[name]) return;
+            const field = DATE_FIELD[name];
+            const upper = from[name] ? [where(field, '<', from[name])] : [];
+            from[name] = date;
+            watch(name, `from-${date}`, where(field, '>=', date), ...upper);
+          };
+          const monthStart = monthCells(today)[0];
+          const overdueStart = addDays(today, -OVERDUE_DAYS);
+          extendFrom('events', monthStart);
+          extendFrom('tasks', overdueStart);
+          extendFrom('documents', overdueStart);
+
+          // 예약은 매주 반복으로 1년 뒤까지 쌓일 수 있어 앞쪽도 끊어서 읽는다
+          from.reservations = monthStart;
+          let reservationTo = addDays(today, RESERVATION_AHEAD_DAYS);
+          watch('reservations', 'main', where('date', '>=', monthStart), where('date', '<=', reservationTo));
+
+          // 부재: 앞으로 시작하는 것 + 이미 시작해 아직 안 끝난 것
+          watch('trips', 'start', where('date', '>=', today));
+          watch('trips', 'end', where('endDate', '>=', today));
+
+          // 공지·회의록: 최근 것 + 고정 공지
+          const checkOlder = async (name) => {
+            try {
+              const snap = await getDocs(query(collection(db, name),
+                where(DATE_FIELD[name], '<', from[name]), orderBy(DATE_FIELD[name], 'desc'), limit(1)));
+              if (cancelled || !stillCurrent()) return;
+              next.older = { ...next.older, [name]: snap.docs[0]?.data()[DATE_FIELD[name]] || '' };
+              setData({ ...next });
+            } catch { /* 확인하지 못하면 버튼만 안 보임 */ }
+          };
+          watch('notices', 'pinned', where('pinned', '==', true));
+          ['notices', 'meetings'].forEach((name) => { extendFrom(name, addDays(today, -LIST_DAYS)); checkOlder(name); });
+
+          rangeRef.current = {
+            // 화면이 보는 날짜가 속한 달까지 자료를 넓힌다
+            ensure(names, date) {
+              const cells = monthCells(date);
+              names.forEach((name) => {
+                extendFrom(name, cells[0]);
+                if (name === 'reservations' && cells[41] > reservationTo) {
+                  watch(name, `to-${cells[41]}`, where('date', '>', reservationTo), where('date', '<=', cells[41]));
+                  reservationTo = cells[41];
+                }
+              });
+            },
+            // 남아 있는 가장 최근 이전 자료부터 120일치를 더 보여 준다
+            older(name) {
+              if (!next.older[name]) return;
+              extendFrom(name, addDays(next.older[name], -LIST_DAYS));
+              checkOlder(name);
+            },
+          };
           dataUnsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
             if (cancelled) return;
             const saved = snap.exists() ? snap.data() : {};
@@ -244,6 +319,24 @@ export function useDashboard() {
   }, []);
 
   const actions = {
+    ensureRange(names, date) { rangeRef.current?.ensure(names, date); },
+    loadOlder(name) { rangeRef.current?.older(name); },
+    // 예약 겹침·반복 묶음은 화면에 없는 기간도 봐야 하므로 저장·삭제 직전에 서버에서 확인한다
+    async findReservations({ from, to, seriesId }) {
+      const inRange = (r) => (!from || r.date >= from) && (!to || r.date <= to) && (!seriesId || r.seriesId === seriesId);
+      if (mode === 'demo') return data.reservations.filter(inRange);
+      let found = [];
+      await fsWrite(async ({ collection, query, where, getDocsFromServer }, db) => {
+        const conditions = seriesId ? [where('seriesId', '==', seriesId)] : [where('date', '>=', from), where('date', '<=', to)];
+        const snap = await getDocsFromServer(query(collection(db, 'reservations'), ...conditions));
+        found = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter(inRange);
+      });
+      return found;
+    },
+    async setDone(kind, id, done, email) {
+      const doneAt = done ? new Date().toLocaleString('sv-SE').slice(0, 16) : '';
+      await actions.updateItem(kind, id, { done, doneBy: done ? email : '', doneAt });
+    },
     async addItem(collectionName, item) {
       if (mode === 'demo') {
         mutateDemo((d) => { d[collectionName].push({ id: uid(), ...item }); return d; });

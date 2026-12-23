@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { useDashboard } from './lib/useDashboard.js';
+import { useDashboard, OVERDUE_DAYS } from './lib/useDashboard.js';
 import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
   DAY_NAMES, todayISO, weekDates, monthCells, addDays,
@@ -75,6 +75,25 @@ async function confirmDelete(actions, collection, id, label = '이 항목') {
   if (!window.confirm(`${label} 삭제할까요?`)) return;
   try { await actions.deleteItem(collection, id); }
   catch (err) { window.alert(`삭제하지 못했어요: ${err.message}`); }
+}
+// 할일·공문 완료 표시 (교직원 누구나, 다시 누르면 취소)
+function DoneCheck({ kind, item, who, actions }) {
+  const [busy, setBusy] = useState(false);
+  const by = item.doneBy ? who.roster.find((m) => m.id === item.doneBy)?.name || item.doneBy : '';
+  return (
+    <input type="checkbox" className="done-check" checked={Boolean(item.done)} disabled={busy}
+      aria-label={`${item.title} 완료`} title={item.done ? `완료${by ? ` · ${by}` : ''} ${item.doneAt || ''}` : '끝났으면 체크'}
+      onChange={async (e) => {
+        setBusy(true);
+        try { await actions.setDone(kind, item.id, e.target.checked, who.me); }
+        catch (err) { window.alert(`완료 표시를 저장하지 못했어요: ${err.message}`); }
+        finally { setBusy(false); }
+      }} />
+  );
+}
+function OlderButton({ name, label, data, actions }) {
+  if (!data.older?.[name]) return null;
+  return <button type="button" className="btn btn-small older-btn" onClick={() => actions.loadOlder(name)}>이전 {label} 더 보기</button>;
 }
 // 화면을 켜 둔 채로도 경고가 뜨도록 스스로 1분마다 다시 확인한다
 function SyncWarning({ lastSync }) {
@@ -727,6 +746,10 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
   const submit = async (e) => {
     e.preventDefault();
     if (saving) return;
+    setSaving(true);
+    try { await save(); } finally { setSaving(false); }
+  };
+  const save = async () => {
     const required = { notices: form.title, tasks: form.title, documents: form.title, trips: form.name, meetings: form.title }[kind];
     if (required !== undefined && !required.trim()) { setError('필수 내용을 입력해 주세요.'); return; }
     if (kind === 'trips' && form.type === '출장' && !form.reason.trim()) { setError('출장 사유를 입력해 주세요.'); return; }
@@ -781,13 +804,18 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
         start: first.start, end: last.end,
         classLabel: form.classLabel, purpose: form.purpose.trim(),
       };
-      const taken = (date) => data.reservations.some((r) => {
+      const repeating = !editing && form.repeat;
+      if (repeating && (!form.repeatUntil || form.repeatUntil < form.date)) { setError('반복이 끝나는 날짜를 골라 주세요.'); return; }
+      if (repeating && form.repeatUntil > addDays(form.date, 53 * 7)) { setError('반복 예약은 1년까지 가능해요.'); return; }
+      let booked;
+      try { booked = await actions.findReservations({ from: form.date, to: repeating ? form.repeatUntil : form.date }); }
+      catch { setError('기존 예약을 확인하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'); return; }
+      const taken = (date) => booked.some((r) => {
         if (r.id === item?.id || r.room !== payload.room || r.date !== date) return false;
         const range = reservationTimeRange(r, periods);
         return payload.start < range.end && range.start < payload.end;
       });
-      if (!editing && form.repeat) {
-        if (!form.repeatUntil || form.repeatUntil < form.date) { setError('반복이 끝나는 날짜를 골라 주세요.'); return; }
+      if (repeating) {
         const dates = [];
         for (let d = form.date; d <= form.repeatUntil && dates.length <= 53; d = addDays(d, 7)) dates.push(d);
         if (dates.length > 53) { setError('반복 예약은 1년까지 가능해요.'); return; }
@@ -802,7 +830,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
         setError('같은 교시에 이미 예약이 있어요. 다른 교시를 골라 주세요.'); return;
       }
     }
-    setError(''); setSaving(true);
+    setError('');
     try {
       if (scriptMode && payload.attachments?.some((a) => a.pendingDrive)) {
         const idToken = await getIdToken();
@@ -833,7 +861,6 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
       onClose();
     } catch (err) {
       setError(`저장하지 못했어요: ${err.message}`);
-      setSaving(false);
     }
   };
 
@@ -953,17 +980,20 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
             )}
           </>)}
           {editing && item.seriesId && (() => {
-            const later = data.reservations.filter((r) => r.seriesId === item.seriesId && r.date >= item.date);
-            const remove = async (ids, question) => {
-              if (!window.confirm(question)) return;
-              try { await actions.deleteItems('reservations', ids); onClose(); }
-              catch (err) { setError(`삭제하지 못했어요: ${err.message}`); }
+            const remove = async (all) => {
+              try {
+                const ids = all
+                  ? (await actions.findReservations({ from: item.date, seriesId: item.seriesId })).map((r) => r.id) : [item.id];
+                if (!window.confirm(all ? `이 날짜부터 반복 예약 ${ids.length}건을 삭제할까요?` : '이 날짜 예약만 삭제할까요?')) return;
+                await actions.deleteItems('reservations', ids);
+                onClose();
+              } catch (err) { setError(`삭제하지 못했어요: ${err.message}`); }
             };
             return (
               <div className="series-actions">
                 <span className="hint">매주 반복 예약이에요. 수정은 이 날짜에만 적용돼요.</span>
-                <button type="button" className="btn btn-mini" onClick={() => remove([item.id], '이 날짜 예약만 삭제할까요?')}>이 날짜만 삭제</button>
-                <button type="button" className="btn btn-mini" onClick={() => remove(later.map((r) => r.id), `이 날짜부터 반복 예약 ${later.length}건을 삭제할까요?`)}>이후 반복 모두 삭제</button>
+                <button type="button" className="btn btn-mini" onClick={() => remove(false)}>이 날짜만 삭제</button>
+                <button type="button" className="btn btn-mini" onClick={() => remove(true)}>이후 반복 모두 삭제</button>
               </div>
             );
           })()}
@@ -1019,7 +1049,8 @@ function NoticesPanel({ data, actions, openModal, who }) {
           </span>
         </article>
       ))}
-      {notices.length === 0 && <p className="empty">등록된 공지가 없어요.</p>}
+      {notices.length === 0 && <p className="empty">{data.older?.notices ? '최근 공지가 없어요.' : '등록된 공지가 없어요.'}</p>}
+      <OlderButton name="notices" label="공지" data={data} actions={actions} />
     </Panel>
   );
 }
@@ -1065,6 +1096,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
   const [pickedAnchor, setPickedAnchor] = useState(null);
   const anchor = pickedAnchor || today;
   const setAnchor = (date) => setPickedAnchor(date === today ? null : date);
+  useEffect(() => { actions.ensureRange(['events', 'tasks', 'documents'], anchor); }, [anchor]); // eslint-disable-line react-hooks/exhaustive-deps
   const addMenuRef = useRef(null);
   useEffect(() => {
     if (!addMenuOpen) return undefined;
@@ -1093,10 +1125,12 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
   const week = weekDates(anchor);
   const weekRows = week.filter((date, i) => i < 5 || (byDate[date] || []).length > 0);
   const monthLabel = `${Number(anchor.slice(0, 4))}년 ${Number(anchor.slice(5, 7))}월`;
+  // 오래된 것까지 끝없이 쌓이지 않게 최근 기간만 (이전 것은 해당 달로 가면 보임)
+  const isOverdue = (item) => !item.done && item.dueDate < today && item.dueDate >= addDays(today, -OVERDUE_DAYS);
   const overdue = [
-    ...tasks.filter((t) => t.dueDate < today
+    ...tasks.filter((t) => isOverdue(t)
       && !(settings.useClassCheck && classes.every((c) => t.submissions?.[c.id]))).map((t) => ({ kind: 'task', ...t })),
-    ...documents.filter((d) => d.dueDate < today).map((d) => ({ kind: 'document', ...d })),
+    ...documents.filter(isOverdue).map((d) => ({ kind: 'document', ...d })),
   ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const moveAnchor = (dir) => {
     if (eventMode === 'week') setAnchor(addDays(anchor, dir * 7));
@@ -1117,8 +1151,9 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
   const renderTask = (item) => {
     const done = classes.filter((c) => item.submissions?.[c.id]).length;
     return (
-      <div key={`task-${item.id}`} className="cell-item cell-task">
+      <div key={`task-${item.id}`} className={`cell-item cell-task${item.done ? ' is-done' : ''}`}>
         <div className="cell-item-head">
+          <DoneCheck kind="tasks" item={item} who={who} actions={actions} />
           <strong title={item.title}>{item.title}</strong>
           {settings.useClassCheck && <span className="cell-meta">{done}/{classes.length} 제출</span>}
           {itemActions('tasks', item)}
@@ -1133,10 +1168,11 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
   };
 
   const renderDocument = (item) => {
-    const dl = deadlineInfo(item.dueDate, today);
+    const dl = item.done ? { label: '완료', state: '' } : deadlineInfo(item.dueDate, today);
     return (
-      <div key={`document-${item.id}`} className={`cell-item cell-document${dl.state === 'urgent' ? ' urgent' : ''}`}>
+      <div key={`document-${item.id}`} className={`cell-item cell-document${dl.state === 'urgent' ? ' urgent' : ''}${item.done ? ' is-done' : ''}`}>
         <div className="cell-item-head">
+          <DoneCheck kind="documents" item={item} who={who} actions={actions} />
           <strong title={item.title}>{item.title}</strong>
           <span className={`deadline-tag ${dl.state}`}>{dl.label}</span>
           {itemActions('documents', item)}
@@ -1186,10 +1222,11 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
     >
       {overdue.length > 0 && (
         <details className="overdue-strip">
-          <summary>마감 지남 {overdue.length}건</summary>
+          <summary>마감 지남 {overdue.length}건 <span className="overdue-note">끝난 일은 체크하면 사라져요 · 최근 {OVERDUE_DAYS}일</span></summary>
           <div className="overdue-list">
           {overdue.map((item) => (
             <span key={`${item.kind}-${item.id}`} className="overdue-item">
+              <DoneCheck kind={item.kind === 'task' ? 'tasks' : 'documents'} item={item} who={who} actions={actions} />
               <button type="button" className="overdue-title" onClick={() => openModal(item.kind === 'task' ? 'tasks' : 'documents', item)}>
                 {item.kind === 'task' ? '할일' : '공문'} · {item.title} ({deadlineInfo(item.dueDate, today).label})
               </button>
@@ -1254,7 +1291,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
                       <button
                         type="button"
                         key={`${item.kind}-${item.id}`}
-                        className={`month-event month-${item.kind}`}
+                        className={`month-event month-${item.kind}${item.done ? ' is-done' : ''}`}
                         title={item.kind === 'event' ? item.title : `${item.kind === 'task' ? '할일' : '공문 마감'} · ${item.title}`}
                         onClick={() => { if (item.kind !== 'event') openModal(item.kind === 'task' ? 'tasks' : 'documents', item); }}
                       >
@@ -1318,6 +1355,7 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
   const [date, setDate] = useState(today);
   const [touched, setTouched] = useState(false);
   useEffect(() => { if (!touched) setDate(today); }, [today, touched]);
+  useEffect(() => { if (date) actions.ensureRange(['reservations'], date); }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
   const rooms = settings.rooms?.length ? settings.rooms : ROOMS;
   const periods = getPeriods(settings);
   const dayReservations = data.reservations
@@ -1387,7 +1425,8 @@ function MeetingsPanel({ data, actions, openModal, settings }) {
           </div>
         </article>
       ))}
-      {meetings.length === 0 && <p className="empty">등록된 회의가 없어요.</p>}
+      {meetings.length === 0 && <p className="empty">{data.older?.meetings ? '최근 회의가 없어요.' : '등록된 회의가 없어요.'}</p>}
+      <OlderButton name="meetings" label="회의록" data={data} actions={actions} />
       {detail && (
         <Modal title={detail.title} onClose={() => setDetail(null)}>
           <p className="hint">{formatKoreanDate(detail.date)}</p>
