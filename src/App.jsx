@@ -1662,93 +1662,122 @@ function DrivePanel({ data, mode }) {
   );
 }
 
-/* ---------- 학급 설정: 학년·반을 골라 추가 ---------- */
+/* ---------- 학급 설정: 학년별 학급 수를 −/+로 정한다 ---------- */
 const GRADES = ['유치원', '1학년', '2학년', '3학년', '4학년', '5학년', '6학년'];
 const MAX_BAN = 15;
-// 목록에서 끼워 넣을 자리를 찾는 학년 순서. 유치원 0, 'N학년' N, 그 밖의 이름은 맨 뒤
+// '3학년' → 3학년 0반, '3학년 2반' → 3학년 2반. '3학년 사랑반' 같은 그 밖의 이름은 null
+const parseClass = (label) => {
+  const found = label.trim().match(/^(유치원|[1-6]학년)(?:\s*([1-9]\d?)반)?$/);
+  return found ? { grade: found[1], ban: Number(found[2] || 0) } : null;
+};
+// 없던 학년을 넣을 자리를 찾는 순서. 유치원 0, 'N학년' N, 그 밖은 맨 뒤
 const gradeRank = (label) => {
   if (label.trim().startsWith('유치원')) return 0;
   const found = label.match(/^\s*(\d+)\s*학년/);
   return found ? Number(found[1]) : 99;
 };
-const sameClassName = (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
-// 그 학년이 아직 없으면 0(반 없음), 있으면 가장 큰 반 번호의 다음
-function nextBan(classes, grade) {
-  const used = classes.filter((c) => gradeRank(c.label) === gradeRank(grade))
-    .map((c) => Number(c.label.match(/(\d+)\s*반/)?.[1] || 0));
-  return used.length ? Math.min(MAX_BAN, Math.max(...used) + 1) : 0;
-}
-// 같은 학년 마지막 뒤에, 그 학년이 없으면 다음 학년 앞에 넣는다
-function insertClass(classes, item) {
-  const rank = gradeRank(item.label);
-  let at = classes.reduce((last, c, i) => (gradeRank(c.label) === rank ? i + 1 : last), -1);
-  if (at < 0) {
-    const next = classes.findIndex((c) => gradeRank(c.label) > rank);
-    at = next < 0 ? classes.length : next;
-  }
-  return [...classes.slice(0, at), item, ...classes.slice(at)];
-}
-
-function ClassEditor({ classes, onChange }) {
-  const [grade, setGrade] = useState(GRADES[1]);
-  const [picked, setPicked] = useState(null); // null이면 다음 반 번호를 자동으로 고름
-  const [note, setNote] = useState('');
-  const [focusId, setFocusId] = useState('');
-  const gridRef = useRef(null);
-  const ban = picked ?? nextBan(classes, grade);
-
-  const swap = (i, dir) => {
-    const j = i + dir;
-    if (j < 0 || j >= classes.length) return;
-    const next = [...classes];
-    [next[i], next[j]] = [next[j], next[i]];
-    onChange(next);
-  };
-  const add = () => {
+// 명패에 적는 반 이름: '1·2반', '1~4반'. 반을 나누지 않았으면 빈 글
+const banSummary = (bans) => {
+  const nums = bans.filter(Boolean);
+  if (!nums.length) return '';
+  if (nums.length > 2 && nums.every((n, i) => n === i + 1)) return `1~${nums.length}반`;
+  return `${nums.join('·')}반`;
+};
+// 한 학년의 학급을 count개로 맞춘다. 1학급이면 '3학년', 2학급부터 '3학년 1반', '3학년 2반'.
+// 남는 학급은 id를 유지해 제출 기록과 교직원의 학급이 이어진다. isMine은 그 학년의 명패에 속하는지
+function setGradeCount(classes, grade, count, original, isMine) {
+  const banOf = (c) => parseClass(c.label).ban;
+  const kept = classes.filter(isMine).sort((a, b) => banOf(a) - banOf(b)).slice(0, count);
+  const rest = classes.filter((c) => !isMine(c));
+  const used = new Set(kept.map(banOf));
+  const freeBan = () => { let n = 1; while (used.has(n)) n += 1; used.add(n); return n; };
+  const taken = new Set([...rest, ...kept].map((c) => c.id));
+  const block = Array.from({ length: count }, (_, i) => {
+    const old = kept[i];
+    const ban = count === 1 ? 0 : (old && banOf(old)) || freeBan();
     const label = ban ? `${grade} ${ban}반` : grade;
-    if (classes.some((c) => sameClassName(c.label, label))) { setNote(`‘${label}’ 학급은 이미 있어요.`); return; }
-    const id = `c${uid()}`;
-    onChange(insertClass(classes, { id, label }));
-    setPicked(null);
-    setNote('');
-    // 목록이 안에서 스크롤될 때 새 칸이 보이게
-    requestAnimationFrame(() => [...(gridRef.current?.children || [])]
-      .find((el) => el.dataset.id === id)?.scrollIntoView({ block: 'nearest' }));
-  };
-  const addBlank = () => {
+    if (old) return { ...old, label };
+    // 뺐다가 다시 넣으면 창을 열 때 있던 id를 되살린다
+    const spare = original.filter((c) => parseClass(c.label)?.grade === grade && !taken.has(c.id));
+    const id = (spare.find((c) => c.label.trim() === label) || spare[0])?.id || `c${uid()}`;
+    taken.add(id);
+    return { id, label };
+  }).sort((a, b) => banOf(a) - banOf(b));
+  let at = classes.findIndex(isMine);
+  if (at < 0) {
+    const rank = gradeRank(grade);
+    const after = rest.reduce((last, c, i) => (gradeRank(c.label) === rank ? i + 1 : last), -1);
+    const next = rest.findIndex((c) => gradeRank(c.label) > rank);
+    at = after >= 0 ? after : next >= 0 ? next : rest.length;
+  }
+  return [...rest.slice(0, at), ...block, ...rest.slice(at)];
+}
+
+function ClassEditor({ classes, original, onChange }) {
+  // 이름을 적는 중인 칸은 '3학년'까지만 쳐도 명패로 옮겨 가지 않게 붙잡아 둔다
+  const [editingId, setEditingId] = useState('');
+  const isCustom = (c) => c.id === editingId || !parseClass(c.label);
+  const total = classes.filter((c) => c.label.trim()).length;
+  const remove = (id) => onChange(classes.filter((c) => c.id !== id));
+  const addCustom = () => {
     const id = `c${uid()}`;
     onChange([...classes, { id, label: '' }]);
-    setFocusId(id);
-    setNote('');
+    setEditingId(id);
   };
 
   return (
     <>
-      <div className="class-grid" ref={gridRef}>
-        {classes.map((c, i) => (
-          <div className="class-tile" key={c.id} data-id={c.id}>
-            <input value={c.label} aria-label="학급 이름" placeholder="예: 3학년 2반" autoFocus={c.id === focusId}
-              onChange={(e) => onChange(classes.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
-            <button type="button" className="btn btn-mini" aria-label={`${c.label} 앞으로`} onClick={() => swap(i, -1)}>‹</button>
-            <button type="button" className="btn btn-mini" aria-label={`${c.label} 뒤로`} onClick={() => swap(i, 1)}>›</button>
-            <button type="button" className="btn btn-mini" aria-label={`${c.label} 삭제`}
-              onClick={() => onChange(classes.filter((_, j) => j !== i))}>×</button>
+      <p className="settings-note">−, +로 학년별 학급 수를 정해요. 2학급부터 1반, 2반으로 나뉘어요.</p>
+      <div className="class-board">
+        {GRADES.map((grade) => {
+          const isMine = (c) => !isCustom(c) && parseClass(c.label).grade === grade;
+          const bans = classes.filter(isMine).map((c) => parseClass(c.label).ban).sort((a, b) => a - b);
+          const count = bans.length;
+          const change = (next) => onChange(setGradeCount(classes, grade, next, original, isMine));
+          return (
+            <div key={grade} role="group" aria-label={grade}
+              className={`class-col${count === 0 ? ' none' : count > 1 ? ' split' : ''}`}>
+              <div className="class-col-head">{grade}</div>
+              <div className="class-col-body" aria-live="polite">
+                <span className="class-col-count">{count}</span>
+                <span className="class-col-names">{count === 0 ? '없음' : banSummary(bans)}</span>
+              </div>
+              <div className="class-step">
+                <button type="button" aria-label={`${grade} 학급 줄이기`} disabled={count === 0}
+                  onClick={() => change(count - 1)}>−</button>
+                <button type="button" aria-label={`${grade} 학급 늘리기`} disabled={count >= MAX_BAN}
+                  onClick={() => change(count + 1)}>+</button>
+              </div>
+            </div>
+          );
+        })}
+        <div className="class-col class-col-total">
+          <div className="class-col-head">계</div>
+          <div className="class-col-body" aria-live="polite">
+            <span className="class-col-count">{total}</span>
+            <span className="class-col-names">학급</span>
           </div>
-        ))}
+          <div className="class-step" aria-hidden="true" />
+        </div>
       </div>
-      <div className="class-add">
-        <select aria-label="추가할 학년" value={grade}
-          onChange={(e) => { setGrade(e.target.value); setPicked(null); setNote(''); }}>
-          {GRADES.map((g) => <option key={g} value={g}>{g}</option>)}
-        </select>
-        <select aria-label="추가할 반" value={ban}
-          onChange={(e) => { setPicked(Number(e.target.value)); setNote(''); }}>
-          <option value={0}>반 없음</option>
-          {Array.from({ length: MAX_BAN }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}반</option>)}
-        </select>
-        <button type="button" className="btn btn-small" onClick={add}>추가</button>
-        <button type="button" className="btn btn-small" onClick={addBlank}>직접 입력</button>
-        {note && <span className="settings-note" role="status">{note}</span>}
+      <div className="class-extra">
+        <span className="class-extra-title">그 밖의 학급</span>
+        {classes.filter(isCustom).map((c) => (
+          <span className="class-pill" key={c.id}>
+            <input value={c.label} aria-label="학급 이름" placeholder="예: 특수학급" autoFocus={c.id === editingId}
+              style={{ width: `${Math.min(14, Math.max(7, c.label.length + 1))}em` }}
+              onFocus={() => setEditingId(c.id)}
+              onBlur={() => { setEditingId(''); if (!c.label.trim()) remove(c.id); }}
+              onChange={(e) => onChange(classes.map((x) => (x.id === c.id ? { ...x, label: e.target.value } : x)))}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter') return;
+                e.preventDefault(); // 설정 저장으로 넘어가지 않게. 한글 조합 중의 Enter는 흘려보낸다
+                if (!e.nativeEvent.isComposing) e.currentTarget.blur();
+              }} />
+            <button type="button" aria-label={`${c.label} 삭제`} onClick={() => remove(c.id)}>×</button>
+          </span>
+        ))}
+        <button type="button" className="class-pill-add" onClick={addCustom}>+ 직접 입력</button>
       </div>
     </>
   );
@@ -2009,7 +2038,8 @@ function SettingsModal({ data, actions, mode, onClose }) {
             학급별 제출 체크 사용
             <span className="check-toggle-note">켜면 할일마다 학급별 제출 칩이 보여요. 학급이 많으면 꺼 두는 편이 보기 좋아요</span>
           </label>
-          <ClassEditor classes={draft.classes} onChange={(classes) => set({ classes })} />
+          <ClassEditor classes={draft.classes} original={openedDraft.classes}
+            onChange={(classes) => set({ classes })} />
         </fieldset>
           </>)}
         </div>
