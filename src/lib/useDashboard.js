@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { isFirebaseConfigured, loadFirebase } from './firebase.js';
 import { makeSeed, DEFAULT_SETTINGS, DEFAULT_PERIODS } from './seed.js';
 import { uid, addDays, monthCells, todayISO } from './date.js';
+import { conflictKeys } from './diff.js';
 
 const STORAGE_KEY = 'online-office-demo-v1';
 const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reservations', 'meetings', 'driveFolders', 'members'];
@@ -11,6 +12,7 @@ const COLLECTIONS = ['events', 'notices', 'tasks', 'documents', 'trips', 'reserv
 export const OVERDUE_DAYS = 90; // 마감 지남 목록에 보여 줄 기간
 const LIST_DAYS = 120; // 공지·회의록을 처음에 보여 줄 기간
 const RESERVATION_AHEAD_DAYS = 45; // 특별실 예약을 미리 불러올 기간
+const QUEUE_WAIT_MS = 6000; // 이만큼 지나도 서버 확인이 없으면 '저장 대기'로 안내
 const DATE_FIELD = {
   events: 'date', reservations: 'date', tasks: 'dueDate', documents: 'dueDate', notices: 'date', meetings: 'date',
 };
@@ -107,6 +109,39 @@ export function useDashboard() {
   const [storageError, setStorageError] = useState('');
   const [data, setData] = useState(() => (mode === 'demo' ? loadDemo() : null));
   const rangeRef = useRef(null); // 실연동 구독 기간을 넓히는 함수들
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [unsynced, setUnsynced] = useState(0); // 화면에는 보이지만 서버에 아직 못 간 저장
+  const [writeError, setWriteError] = useState('');
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
+  // 저장 대기 중에 탭을 닫으면 내용이 사라지므로 한 번 막는다
+  useEffect(() => {
+    if (!unsynced) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [unsynced]);
+
+  // Firestore 쓰기는 연결이 없으면 끝나지도 실패하지도 않는다.
+  // 화면은 먼저 풀어 주고(다시 입력해 두 번 저장되지 않게) 대기 중임을 알린다.
+  const track = useCallback((promise) => new Promise((resolve, reject) => {
+    let queued = false;
+    const timer = setTimeout(() => { queued = true; setUnsynced((n) => n + 1); resolve(); },
+      navigator.onLine ? QUEUE_WAIT_MS : 300);
+    promise.then(() => {
+      clearTimeout(timer);
+      if (queued) setUnsynced((n) => n - 1); else resolve();
+    }, (e) => {
+      clearTimeout(timer);
+      if (queued) { setUnsynced((n) => n - 1); setWriteError(`저장하지 못한 내용이 있어요: ${e.message}`); }
+      else reject(e);
+    });
+  }), []);
 
   // 데모: 변경 시 localStorage 저장
   useEffect(() => {
@@ -341,9 +376,7 @@ export function useDashboard() {
       if (mode === 'demo') {
         mutateDemo((d) => { d[collectionName].push({ id: uid(), ...item }); return d; });
       } else {
-        await fsWrite(async ({ collection, addDoc }, db) => {
-          await addDoc(collection(db, collectionName), item);
-        });
+        await fsWrite(({ collection, addDoc }, db) => track(addDoc(collection(db, collectionName), item)));
       }
     },
     async updateItem(collectionName, id, patch) {
@@ -354,10 +387,34 @@ export function useDashboard() {
           return d;
         });
       } else {
-        await fsWrite(async ({ doc, updateDoc }, db) => {
-          await updateDoc(doc(db, collectionName, id), patch);
-        });
+        await fsWrite(({ doc, updateDoc }, db) => track(updateDoc(doc(db, collectionName, id), patch)));
       }
+    },
+    // 입력 창에서의 수정: 창을 연 뒤 다른 선생님이 같은 칸을 고쳤으면 저장하지 않고 알려 준다
+    async editItem(collectionName, id, patch, opened) {
+      const gone = '그사이 삭제된 글이에요.';
+      if (mode === 'demo') {
+        const current = data[collectionName].find((x) => x.id === id);
+        if (!current) throw new Error(gone);
+        const clash = conflictKeys(opened, current, patch);
+        if (clash.length) return { ok: false, clash, current };
+        await actions.updateItem(collectionName, id, patch);
+        return { ok: true };
+      }
+      if (!navigator.onLine) throw new Error('인터넷 연결이 끊겨 있어요. 연결된 뒤 다시 눌러 주세요.');
+      let result;
+      await fsWrite(async ({ doc, runTransaction }, db) => {
+        const ref = doc(db, collectionName, id);
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          if (!snap.exists()) throw new Error(gone);
+          const current = { id, ...snap.data() };
+          const clash = conflictKeys(opened, current, patch);
+          result = clash.length ? { ok: false, clash, current } : { ok: true };
+          if (!clash.length) tx.update(ref, patch);
+        });
+      });
+      return result;
     },
     async deleteItem(collectionName, id) {
       if (mode === 'demo') {
@@ -366,62 +423,86 @@ export function useDashboard() {
           return d;
         });
       } else {
-        await fsWrite(async ({ doc, deleteDoc }, db) => {
-          await deleteDoc(doc(db, collectionName, id));
-        });
+        await fsWrite(({ doc, deleteDoc }, db) => track(deleteDoc(doc(db, collectionName, id))));
       }
     },
-    async saveSettings(patch) {
+    // 설정 저장: 창을 열어 둔 사이 다른 관리자가 바꾼 것을 지우지 않도록 '내가 바꾼 것'만 쓴다
+    // changes: { patch, full, members: { upserts: [{ oldId, data }], removed: [id] },
+    //            folders: { upserts: [{ id, data }], removed: [id] }, roomMoves: [{ id, room }] }
+    async saveAllSettings({ patch, full, members, folders, roomMoves }) {
+      const memberChanged = members.upserts.length > 0 || members.removed.length > 0;
       if (mode === 'demo') {
         mutateDemo((d) => {
           d.settings = { ...d.settings, ...patch };
+          if (patch.publicData) d.settings.publicData = { ...data.settings.publicData, ...patch.publicData };
           delete d.settings.reservationUnitMinutes;
-          return d;
-        });
-      } else {
-        await fsWrite(async ({ doc, setDoc, deleteField }, db) => {
-          await setDoc(doc(db, 'settings', 'app'),
-            { ...patch, reservationUnitMinutes: deleteField() }, { merge: true });
-        });
-      }
-    },
-    async saveMembers(members) {
-      await actions.saveAllSettings({ members });
-    },
-    async saveAllSettings({ settings, members, folders, oldFolderIds }) {
-      if (mode === 'demo') {
-        mutateDemo((d) => {
-          if (settings) { d.settings = { ...d.settings, ...settings }; delete d.settings.reservationUnitMinutes; }
-          if (members) d.members = members.map((m) => ({ id: m.email, ...m }));
-          if (folders) d.driveFolders = folders.map((f) => ({ id: f.id || uid(), ...f.data }));
+          if (memberChanged) {
+            const list = new Map((d.members || []).map((m) => [m.id, m]));
+            members.removed.forEach((id) => list.delete(id));
+            members.upserts.forEach(({ oldId, data: m }) => {
+              const prev = list.get(oldId) || list.get(m.email) || {};
+              if (oldId) list.delete(oldId);
+              list.set(m.email, { ...prev, ...m, id: m.email });
+            });
+            d.members = [...list.values()];
+          }
+          const folderList = new Map(d.driveFolders.map((f) => [f.id, f]));
+          folders.removed.forEach((id) => folderList.delete(id));
+          folders.upserts.forEach((f) => {
+            const id = f.id || uid();
+            folderList.set(id, { ...folderList.get(id), ...f.data, id });
+          });
+          d.driveFolders = [...folderList.values()];
+          roomMoves.forEach((move) => {
+            const r = d.reservations.find((x) => x.id === move.id);
+            if (r) r.room = move.room;
+          });
           return d;
         });
         return;
       }
-      await fsWrite(async ({ collection, doc, getDocs, writeBatch, deleteField }, db) => {
+      await fsWrite(async ({ collection, doc, getDocFromServer, getDocsFromServer, writeBatch, deleteField }, db) => {
         const batch = writeBatch(db);
-        if (settings) {
-          batch.set(doc(db, 'settings', 'app'),
-            { ...settings, reservationUnitMinutes: deleteField() }, { merge: true });
+        let dirty = false;
+        const settingsRef = doc(db, 'settings', 'app');
+        // 설정 문서가 처음 만들어질 때는 화면의 값 전체를 쓴다
+        const exists = (await getDocFromServer(settingsRef)).exists();
+        const next = exists ? { ...patch } : { ...full };
+        if (memberChanged || !exists) {
+          // 관리자 목록은 지금 서버의 명단에 내 변경을 더해 다시 만든다
+          const snap = await getDocsFromServer(collection(db, 'members'));
+          const list = new Map(snap.docs.map((d) => [d.id, d.data()]));
+          members.removed.forEach((id) => { list.delete(id); batch.delete(doc(db, 'members', id)); dirty = true; });
+          members.upserts.forEach(({ oldId, data: m }) => {
+            const merged = { ...(list.get(oldId) || list.get(m.email) || {}), ...m };
+            if (oldId && oldId !== m.email) { list.delete(oldId); batch.delete(doc(db, 'members', oldId)); }
+            list.set(m.email, merged);
+            batch.set(doc(db, 'members', m.email), merged);
+            dirty = true;
+          });
+          const admins = [...list.entries()].filter(([, m]) => m.role === 'admin')
+            .map(([email, m]) => ({ name: m.name || '', email }));
+          if (!admins.length) throw new Error('관리자가 한 명 이상 있어야 해요. 다른 관리자가 그사이 권한을 바꿨을 수 있어요.');
+          next.admins = admins;
+          next.adminEmails = admins.map((a) => a.email);
         }
-        if (members) {
-          const snap = await getDocs(collection(db, 'members'));
-          const existing = new Map(snap.docs.map((d) => [d.id, d.data()]));
-          const keep = new Set(members.map((m) => m.email));
-          for (const old of snap.docs) if (!keep.has(old.id)) batch.delete(doc(db, 'members', old.id));
-          for (const m of members) {
-            batch.set(doc(db, 'members', m.email), { ...(existing.get(m.email) || {}), ...m });
-          }
+        if (Object.keys(next).length) {
+          batch.set(settingsRef, { ...next, reservationUnitMinutes: deleteField() }, { merge: true });
+          dirty = true;
         }
-        if (folders) {
-          const keep = new Set(folders.map((f) => f.id).filter(Boolean));
-          for (const id of oldFolderIds || []) if (!keep.has(id)) batch.delete(doc(db, 'driveFolders', id));
-          for (const f of folders) {
-            const ref = f.id ? doc(db, 'driveFolders', f.id) : doc(collection(db, 'driveFolders'));
-            batch.set(ref, f.data, { merge: true });
-          }
+        folders.removed.forEach((id) => { batch.delete(doc(db, 'driveFolders', id)); dirty = true; });
+        folders.upserts.forEach((f) => {
+          const ref = f.id ? doc(db, 'driveFolders', f.id) : doc(collection(db, 'driveFolders'));
+          batch.set(ref, f.data, { merge: true });
+          dirty = true;
+        });
+        if (dirty) await track(batch.commit());
+        // 특별실 이름을 바꾼 경우 앞으로의 예약도 새 이름으로 (한 묶음은 500건까지)
+        for (let i = 0; i < roomMoves.length; i += 400) {
+          const moves = writeBatch(db);
+          roomMoves.slice(i, i + 400).forEach((m) => moves.update(doc(db, 'reservations', m.id), { room: m.room }));
+          await track(moves.commit());
         }
-        await batch.commit();
       });
     },
     // 선생님별 확인: 내 칸만 써서 다른 선생님 기록을 덮지 않음
@@ -439,10 +520,8 @@ export function useDashboard() {
         });
         return;
       }
-      await fsWrite(async ({ doc, updateDoc, FieldPath, deleteField }, db) => {
-        await updateDoc(doc(db, kind, id),
-          new FieldPath('confirmations', email), confirmed ? stamp : deleteField());
-      });
+      await fsWrite(({ doc, updateDoc, FieldPath, deleteField }, db) => track(updateDoc(doc(db, kind, id),
+        new FieldPath('confirmations', email), confirmed ? stamp : deleteField())));
     },
     // 반복 예약: 한 번에 저장하고 한 번에 삭제
     async addItems(collectionName, items) {
@@ -453,7 +532,7 @@ export function useDashboard() {
       await fsWrite(async ({ collection, doc, writeBatch }, db) => {
         const batch = writeBatch(db);
         items.forEach((item) => batch.set(doc(collection(db, collectionName)), item));
-        await batch.commit();
+        await track(batch.commit());
       });
     },
     async deleteItems(collectionName, ids) {
@@ -464,7 +543,7 @@ export function useDashboard() {
       await fsWrite(async ({ doc, writeBatch }, db) => {
         const batch = writeBatch(db);
         ids.forEach((id) => batch.delete(doc(db, collectionName, id)));
-        await batch.commit();
+        await track(batch.commit());
       });
     },
     async toggleSubmission(task, classId) {
@@ -494,5 +573,7 @@ export function useDashboard() {
     },
   };
 
-  return { mode, user, member, data, actions, authError, storageError, signIn, signOut, getDriveAccessToken, getIdToken };
+  const saveState = { online, unsynced, writeError, clearWriteError: () => setWriteError('') };
+
+  return { mode, user, member, data, actions, authError, storageError, saveState, signIn, signOut, getDriveAccessToken, getIdToken };
 }

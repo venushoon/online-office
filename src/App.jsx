@@ -12,6 +12,7 @@ import {
   formatBytes, attachmentsBytes, validateAttachments, driveFolderId, rawFileAttachment, uploadViaAppsScript,
   compressPhoto, fileToAttachment, linkToAttachment,
 } from './lib/attachments.js';
+import { sameValue, changedKeys } from './lib/diff.js';
 
 const SCHOOL_NAME = import.meta.env.VITE_SCHOOL_NAME || '온라인교무실';
 
@@ -105,6 +106,17 @@ function SyncWarning({ lastSync }) {
   return isSyncStale(lastSync, now)
     ? <p className="error banner">행사 동기화가 3시간 넘게 안 됐어요. Apps Script 실행 기록을 확인해 주세요.</p>
     : null;
+}
+// 연결이 끊기거나 저장이 밀리면 알려 준다 (설정·입력 창이 닫힌 뒤에도 보이게 화면 아래에 고정)
+function SaveStatus({ online, unsynced, writeError, clearWriteError }) {
+  if (online && !unsynced && !writeError) return null;
+  return (
+    <div className="save-status" role="status">
+      {unsynced > 0 && <p>아직 서버에 저장되지 않은 내용이 {unsynced}건 있어요. 연결되면 자동으로 저장돼요. 그 전에 새로고침하거나 탭을 닫으면 사라져요.</p>}
+      {!unsynced && !online && <p>인터넷 연결이 끊겼어요. 지금 입력하는 내용은 연결될 때까지 저장되지 않아요.</p>}
+      {writeError && <p>{writeError} <button type="button" className="btn btn-mini" onClick={clearWriteError}>닫기</button></p>}
+    </div>
+  );
 }
 /* ---------- 선생님별 확인 ---------- */
 // who: { me: 내 이메일, roster: [{id, name}], isAdmin }
@@ -536,7 +548,7 @@ function PublicDataBar({ publicData, settings, today }) {
 
 
 export default function App() {
-  const { mode, user, member, data, actions, authError, storageError, signIn, signOut, getIdToken } = useDashboard();
+  const { mode, user, member, data, actions, authError, storageError, saveState, signIn, signOut, getIdToken } = useDashboard();
   const [today, setToday] = useState(todayISO());
   useEffect(() => {
     const id = setInterval(() => setToday(todayISO()), 60000);
@@ -636,6 +648,7 @@ export default function App() {
       {mode === 'firebase' && <SyncWarning lastSync={data.lastSync} />}
       {authError && mode === 'firebase' && <p className="error banner">{authError}</p>}
       {storageError && <p className="error banner">{storageError}</p>}
+      {mode === 'firebase' && <SaveStatus {...saveState} />}
 
       <main className="board">
         <div className="board-top">
@@ -679,7 +692,7 @@ export default function App() {
 /* ---------- 모달 공통 ---------- */
 function Modal({ title, onClose, children, wide = false }) {
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !e.isComposing) onClose(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -699,6 +712,13 @@ function Modal({ title, onClose, children, wide = false }) {
 }
 
 const ABSENCE_TYPES = ['출장', '연가', '병가', '조퇴', '외출', '기타'];
+const FIELD_NAMES = {
+  title: '제목', body: '내용', dueDate: '날짜', date: '날짜', endDate: '끝나는 날짜', time: '시간', name: '이름',
+  type: '구분', reason: '사유', place: '장소', substitute: '보결', pinned: '고정', attachments: '첨부',
+  agendaItems: '안건', agenda: '안건', decision: '결정', done: '완료 상태',
+  confirmRequired: '확인 받기', confirmTargets: '확인 대상', room: '특별실', classLabel: '학급', purpose: '용도',
+  startPeriodId: '교시', endPeriodId: '교시', start: '교시', end: '교시', startPeriodLabel: '교시', endPeriodLabel: '교시',
+};
 const MODAL_TITLES = {
   notices: '공지사항', tasks: '할일', documents: '공문 안내',
   trips: '부재', meetings: '회의록', reservations: '특별실 예약',
@@ -708,13 +728,16 @@ const MODAL_TITLES = {
 function ItemModal({ modal, data, actions, settings, classes, who, today, getIdToken, onClose }) {
   const { kind, item } = modal;
   const editing = Boolean(item);
+  const periods = getPeriods(settings);
+  const range = kind === 'reservations' && item ? inferPeriodRange(item, periods) : null;
   const [form, setForm] = useState(() => ({
     title: item?.title || '', body: item?.body || '', pinned: Boolean(item?.pinned),
     dueDate: item?.dueDate || today, date: item?.date || modal.date || today,
     name: item?.name || '', reason: item?.reason || '', place: item?.place || '',
     time: item?.time || '', agenda: item?.agenda || '', decision: item?.decision || '',
     room: item?.room || settings.rooms?.[0] || ROOMS[0],
-    startPeriodId: '', endPeriodId: '',
+    startPeriodId: kind === 'reservations' ? range?.first.id || periods[0]?.id || '' : '',
+    endPeriodId: kind === 'reservations' ? range?.last.id || periods[0]?.id || '' : '',
     classLabel: item?.classLabel || classes[0]?.label || '1학년', purpose: item?.purpose || '',
     attachments: item?.attachments || [],
     confirmRequired: Boolean(item?.confirmRequired), resetConfirm: false,
@@ -724,23 +747,20 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
     agendaItems: item?.agendaItems?.length ? item.agendaItems.map((a) => ({ ...a }))
       : [{ agenda: item?.agenda || '', decision: item?.decision || '' }],
   }));
-  const periods = getPeriods(settings);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
-  useEffect(() => {
-    if (kind !== 'reservations') return;
-    setForm((f) => {
-      if (f.startPeriodId && f.endPeriodId) return f;
-      const range = item ? inferPeriodRange(item, periods) : null;
-      return {
-        ...f,
-        startPeriodId: range?.first.id || periods[0]?.id || '',
-        endPeriodId: range?.last.id || periods[0]?.id || '',
-      };
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const [openedForm] = useState(form);
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  // 입력하던 내용이 있거나 저장 중이면 닫기 전에 묻는다 (Esc·×·취소 공통)
+  const requestClose = () => {
+    if (saving && !window.confirm('아직 저장 중이에요. 그래도 창을 닫을까요?')) return;
+    if (!saving && !sameValue(openedForm, form) && !window.confirm('입력한 내용이 사라져요. 닫을까요?')) return;
+    onClose();
+  };
+  // 창을 닫은 뒤에 저장이 실패해도 알 수 있게 한다
+  const fail = (message) => { if (open.current) setError(message); else window.alert(message); };
   const hasAttachments = ['notices', 'tasks', 'documents'].includes(kind);
 
   const submit = async (e) => {
@@ -855,17 +875,32 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
         payload = { ...payload, confirmTargets: targets, ...(editing ? {} : { createdBy: who.me }) };
       }
       if (editing && form.resetConfirm) payload = { ...payload, confirmations: {} };
-      if (editing) await actions.updateItem(kind, item.id, payload);
+      if (editing) {
+        // 바꾼 칸만 저장한다. 예약은 방·날짜·교시가 한 묶음이라 전부 쓴다
+        const keys = kind === 'reservations' ? Object.keys(payload) : changedKeys(item, payload);
+        const patch = Object.fromEntries(keys.map((k) => [k, payload[k]]));
+        let base = item;
+        while (keys.length) {
+          const result = await actions.editItem(kind, item.id, patch, base);
+          if (result.ok) break;
+          const names = [...new Set(result.clash.map((k) => FIELD_NAMES[k] || '내용'))].join(', ');
+          if (!window.confirm(`이 창을 연 뒤 다른 선생님이 ${names}을(를) 고쳤어요.\n내가 입력한 내용으로 덮어쓸까요?\n(취소하면 저장하지 않고 입력한 내용은 그대로 남아요)`)) {
+            fail('저장하지 않았어요. 창을 닫고 다시 열면 최신 내용이 보여요.');
+            return;
+          }
+          base = result.current;
+        }
+      }
       else if (repeatItems) await actions.addItems(kind, repeatItems);
       else await actions.addItem(kind, payload);
       onClose();
     } catch (err) {
-      setError(`저장하지 못했어요: ${err.message}`);
+      fail(`저장하지 못했어요: ${err.message}`);
     }
   };
 
   return (
-    <Modal title={`${MODAL_TITLES[kind]} ${editing ? '수정' : '추가'}`} onClose={onClose}>
+    <Modal title={`${MODAL_TITLES[kind]} ${editing ? '수정' : '추가'}`} onClose={requestClose}>
       <form className="modal-form" onSubmit={submit}>
         {kind === 'notices' && (<>
           <input autoFocus value={form.title} required placeholder="공지 제목" onChange={(e) => set({ title: e.target.value })} />
@@ -931,7 +966,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
         {kind === 'reservations' && (<>
           <label className="field-label">특별실
             <select value={form.room} onChange={(e) => set({ room: e.target.value })}>
-              {(settings.rooms?.length ? settings.rooms : ROOMS).map((r) => <option key={r} value={r}>{r}</option>)}
+              {[...new Set([...(settings.rooms?.length ? settings.rooms : ROOMS), form.room])].map((r) => <option key={r} value={r}>{r}</option>)}
             </select>
           </label>
           <label className="field-label">날짜
@@ -1018,7 +1053,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
         )}
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={onClose}>취소</button>
+          <button type="button" className="btn" onClick={requestClose}>취소</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? '저장 중…' : editing ? '수정 저장' : '등록'}</button>
         </div>
       </form>
@@ -1372,11 +1407,11 @@ function RoomsPanel({ data, actions, openModal, settings, today }) {
         </span>
       )}
     >
-      {rooms.map((room) => {
+      {[...new Set([...rooms, ...dayReservations.map((r) => r.room)])].map((room) => {
         const list = dayReservations.filter((r) => r.room === room);
         return (
           <div key={room} className="room-row">
-            <strong className="room-name">{room}</strong>
+            <strong className="room-name">{room}{!rooms.includes(room) && <small className="room-gone">목록에 없음</small>}</strong>
             <div className="room-slots">
               {list.length === 0 && <span className="room-free">예약 없음</span>}
               {list.map((r) => (
@@ -1478,18 +1513,19 @@ function DrivePanel({ data, mode }) {
 function SettingsModal({ data, actions, mode, onClose }) {
   const s = data.settings || {};
   const [draft, setDraft] = useState(() => ({
+    foldersManual: Boolean(s.foldersManual),
     schoolName: s.schoolName || SCHOOL_NAME,
     defaultEventView: s.defaultEventView || 'week',
     useClassCheck: Boolean(s.useClassCheck),
     classes: (s.classes?.length ? s.classes : CLASSES).map((c) => ({ ...c })),
-    rooms: [...(s.rooms?.length ? s.rooms : ROOMS)],
+    rooms: (s.rooms?.length ? s.rooms : ROOMS).map((name) => ({ orig: name, name })),
     periods: getPeriods(s).map((pd) => ({ ...pd })),
     admins: (s.admins || []).map((a) => ({ ...a })),
     attachmentFolder: s.attachmentFolder || '',
     uploadUrl: s.uploadUrl || '',
     meetingFolder: s.meetingFolder || '',
     members: (data.members || []).map((m) => ({
-      name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher', classId: m.classId || '',
+      id: m.id || m.email || '', name: m.name || '', email: m.email || m.id || '', role: m.role === 'admin' ? 'admin' : 'teacher', classId: m.classId || '',
     })),
     publicData: {
       showWeather: true, showAir: true, showMeal: true,
@@ -1500,6 +1536,8 @@ function SettingsModal({ data, actions, mode, onClose }) {
   const [folders, setFolders] = useState(() => [...(data.driveFolders || [])]
     .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))
     .map((f) => ({ id: f.id, name: f.name, url: f.url, manual: f.manual, origName: f.name, origUrl: f.url })));
+  const [openedDraft] = useState(draft);
+  const [openedFolders] = useState(folders);
   const [error, setError] = useState('');
   const [importText, setImportText] = useState('');
   const [qrUrl, setQrUrl] = useState('');
@@ -1533,15 +1571,20 @@ function SettingsModal({ data, actions, mode, onClose }) {
     .map((line) => {
       const parts = line.split(/[,	;]/).map((p) => p.trim());
       const email = parts.find((p) => p.includes('@')) || '';
-      const name = parts.find((p) => p && !p.includes('@') && !/^(admin|teacher|관리자|교직원)$/i.test(p)) || '';
-      const role = parts.some((p) => /^(admin|관리자)$/i.test(p)) ? 'admin' : 'teacher';
+      const name = parts.find((p) => p && !p.includes('@') && !/^(admin|teacher|member|관리자|교직원)$/i.test(p)) || '';
+      let role = '';
+      if (parts.some((p) => /^(admin|관리자)$/i.test(p))) role = 'admin';
+      else if (parts.some((p) => /^(teacher|member|교직원)$/i.test(p))) role = 'teacher';
       return { name, email: email.toLowerCase(), role };
     }).filter((m) => m.email);
   const applyImport = (text) => {
     const imported = parseMembers(text);
     if (!imported.length) { setError('가져올 명단이 없어요. 이름,이메일,권한 형식으로 넣어 주세요.'); return; }
     const merged = new Map(draft.members.filter((m) => m.email.trim()).map((m) => [m.email.trim().toLowerCase(), m]));
-    imported.forEach((m) => merged.set(m.email, m));
+    imported.forEach((m) => {
+      const old = merged.get(m.email);
+      merged.set(m.email, { ...old, email: m.email, name: m.name || old?.name || '', role: m.role || old?.role || 'teacher' });
+    });
     set({ members: [...merged.values()] });
     setImportText('');
     setError('');
@@ -1555,21 +1598,63 @@ function SettingsModal({ data, actions, mode, onClose }) {
     URL.revokeObjectURL(url);
   };
 
+  // 화면의 입력값을 저장 모양으로 바꾼다. 처음 연 값에도 똑같이 적용해 '바꾼 것'만 골라낸다
+  const buildSettings = (d) => ({
+    schoolName: d.schoolName.trim(),
+    defaultEventView: d.defaultEventView,
+    useClassCheck: d.useClassCheck,
+    classes: d.classes.filter((c) => c.label.trim()),
+    rooms: d.rooms.map((r) => r.name.trim()).filter(Boolean),
+    periods: d.periods.map((pd) => ({ id: pd.id, label: pd.label.trim(), start: pd.start, end: pd.end }))
+      .filter((pd) => pd.label || pd.start || pd.end),
+    attachmentFolder: d.attachmentFolder.trim(),
+    uploadUrl: d.uploadUrl.trim(),
+    meetingFolder: d.meetingFolder.trim(),
+    foldersManual: d.foldersManual,
+    publicData: {
+      ...d.publicData,
+      regionName: d.publicData.regionName.trim(),
+      gridX: String(d.publicData.gridX).trim(),
+      gridY: String(d.publicData.gridY).trim(),
+      educationOfficeCode: d.publicData.educationOfficeCode.trim().toUpperCase(),
+      schoolCode: d.publicData.schoolCode.trim(),
+      uvAreaNo: String(d.publicData.uvAreaNo || '').trim(),
+    },
+  });
+  const buildMembers = (d) => d.members.filter((m) => m.email.trim() || m.name.trim()).map((m) => ({
+    id: m.id || '',
+    data: { name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role, ...(m.classId ? { classId: m.classId } : {}) },
+  }));
+  const buildFolders = (list) => list.filter((f) => f.name.trim() || f.url.trim()).map((f, index) => {
+    const changed = !f.id || f.name.trim() !== f.origName || f.url.trim() !== f.origUrl;
+    return {
+      id: f.id || null,
+      data: {
+        name: f.name.trim(), url: f.url.trim(), order: String(index + 1),
+        ...(changed ? { manual: 'true' } : (f.manual ? { manual: f.manual } : {})),
+      },
+    };
+  });
+
+  const dirty = () => !sameValue(openedDraft, draft) || !sameValue(openedFolders, folders);
+  const requestClose = () => {
+    if (saving && !window.confirm('아직 저장 중이에요. 그래도 창을 닫을까요?')) return;
+    if (!saving && dirty() && !window.confirm('바꾼 설정이 저장되지 않았어요. 닫을까요?')) return;
+    onClose();
+  };
+
   const save = async (e) => {
     e.preventDefault();
-    const classes = draft.classes.filter((c) => c.label.trim());
-    const rooms = draft.rooms.map((r) => r.trim()).filter(Boolean);
-    const members = draft.members.filter((m) => m.email.trim() || m.name.trim())
-      .map((m) => ({ name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role, ...(m.classId ? { classId: m.classId } : {}) }));
-    const admins = members.filter((m) => m.role === 'admin')
-      .map((m) => ({ name: m.name, email: m.email }));
-    const cleanFolders = folders.filter((f) => f.name.trim() || f.url.trim());
-    if (!draft.schoolName.trim()) { setError('학교 이름을 입력해 주세요.'); return; }
+    if (saving) return;
+    const full = buildSettings(draft);
+    const before = buildSettings(openedDraft);
+    const members = buildMembers(draft);
+    const cleanFolders = buildFolders(folders);
+    const { classes, rooms, periods } = full;
+    if (!full.schoolName) { setError('학교 이름을 입력해 주세요.'); return; }
     if (draft.useClassCheck && classes.length === 0) { setError('학급을 하나 이상 입력해 주세요.'); return; }
     if (rooms.length === 0) { setError('특별실을 하나 이상 입력해 주세요.'); return; }
-    const periods = draft.periods
-      .map((pd) => ({ id: pd.id, label: pd.label.trim(), start: pd.start, end: pd.end }))
-      .filter((pd) => pd.label || pd.start || pd.end);
+    if (new Set(rooms).size !== rooms.length) { setError('특별실 이름이 겹쳐요.'); return; }
     if (periods.length === 0) { setError('시정표에 교시를 하나 이상 입력해 주세요.'); return; }
     if (periods.some((pd) => !pd.label || !pd.start || !pd.end || pd.start >= pd.end)) {
       setError('시정표 교시 이름과 시작·종료 시각을 확인해 주세요. 종료 시각은 시작보다 늦어야 해요.'); return;
@@ -1580,52 +1665,61 @@ function SettingsModal({ data, actions, mode, onClose }) {
     if (periods.some((pd, i) => i > 0 && pd.start < periods[i - 1].end)) {
       setError('시정표 교시 시각이 겹치거나 순서가 맞지 않아요.'); return;
     }
-    if (members.some((m) => !m.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email))) {
-      setError('교직원 명단의 이름과 이메일을 확인해 주세요.'); return;
+
+    // 교직원: 바꾸거나 새로 넣은 사람, 지운 사람만
+    const opened = buildMembers(openedDraft);
+    const openedById = new Map(opened.filter((m) => m.id).map((m) => [m.id, m.data]));
+    const upserts = members.filter((m) => !m.id || !sameValue(openedById.get(m.id), m.data))
+      .map((m) => ({ oldId: m.id, data: m.data }));
+    const removed = [...openedById.keys()].filter((id) => !members.some((m) => m.id === id));
+    if (upserts.length || removed.length) {
+      if (members.some(({ data: m }) => !m.name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m.email))) {
+        setError('교직원 명단의 이름과 이메일을 확인해 주세요.'); return;
+      }
+      if (new Set(members.map((m) => m.data.email)).size !== members.length) {
+        setError('교직원 명단에 같은 이메일이 겹쳐요.'); return;
+      }
+      if (!members.some((m) => m.data.role === 'admin')) { setError('관리자가 한 명 이상 있어야 해요.'); return; }
     }
-    if (new Set(members.map((m) => m.email)).size !== members.length) {
-      setError('교직원 명단에 같은 이메일이 겹쳐요.'); return;
-    }
-    if (admins.length === 0) { setError('관리자가 한 명 이상 있어야 해요.'); return; }
-    if (cleanFolders.some((f) => !f.name.trim() || !/^https?:\/\/.+/.test(f.url.trim()))) {
+    if (cleanFolders.some((f) => !f.data.name || !/^https?:\/\/.+/.test(f.data.url))) {
       setError('폴더 이름과 http(s)로 시작하는 링크를 입력해 주세요.'); return;
     }
+
+    // 폴더: 순서·개수가 바뀌면 전부, 아니면 고친 것만
+    const openedList = buildFolders(openedFolders);
+    const openedByFolder = new Map(openedList.map((f) => [f.id, f.data]));
+    const moved = !sameValue(openedList.map((f) => f.id), cleanFolders.map((f) => f.id));
+    const folderChanges = {
+      upserts: moved ? cleanFolders : cleanFolders.filter((f) => !sameValue(openedByFolder.get(f.id), f.data)),
+      removed: openedList.map((f) => f.id).filter((id) => !cleanFolders.some((f) => f.id === id)),
+    };
+
+    const patch = Object.fromEntries(changedKeys(before, full).filter((k) => k !== 'publicData').map((k) => [k, full[k]]));
+    const publicPatch = changedKeys(before.publicData, full.publicData);
+    if (publicPatch.length) patch.publicData = Object.fromEntries(publicPatch.map((k) => [k, full.publicData[k]]));
+
     setError(''); setSaving(true);
     try {
-      const folderPayloads = cleanFolders.map((f, index) => {
-        const changed = !f.id || f.name.trim() !== f.origName || f.url.trim() !== f.origUrl;
-        return {
-          id: f.id || null,
-          data: {
-            name: f.name.trim(), url: f.url.trim(), order: String(index + 1),
-            ...(changed ? { manual: 'true' } : (f.manual ? { manual: f.manual } : {})),
-          },
-        };
-      });
+      // 특별실 이름을 바꾸거나 지웠으면 앞으로 잡힌 예약을 확인한다
+      const renames = new Map(draft.rooms.filter((r) => r.orig && r.name.trim() && r.name.trim() !== r.orig)
+        .map((r) => [r.orig, r.name.trim()]));
+      const gone = openedDraft.rooms.map((r) => r.orig).filter((o) => !draft.rooms.some((r) => r.orig === o && r.name.trim()));
+      let roomMoves = [];
+      if (renames.size || gone.length) {
+        const future = await actions.findReservations({ from: todayISO(), to: '9999-12-31' });
+        roomMoves = future.filter((r) => renames.has(r.room)).map((r) => ({ id: r.id, room: renames.get(r.room) }));
+        const lost = future.filter((r) => gone.includes(r.room) && !renames.has(r.room)).length;
+        if (lost && !window.confirm(`삭제하는 특별실에 앞으로 잡힌 예약이 ${lost}건 있어요.\n예약은 현황판에 '목록에 없음'으로 남아요. 저장할까요?`)) {
+          setSaving(false); return;
+        }
+      }
       await actions.saveAllSettings({
-        settings: {
-          schoolName: draft.schoolName.trim(),
-          defaultEventView: draft.defaultEventView,
-          useClassCheck: draft.useClassCheck,
-          classes, rooms, periods,
-          attachmentFolder: draft.attachmentFolder.trim(),
-          uploadUrl: draft.uploadUrl.trim(),
-          meetingFolder: draft.meetingFolder.trim(),
-          admins,
-          adminEmails: admins.map((a) => a.email).filter(Boolean),
-          publicData: {
-            ...draft.publicData,
-            regionName: draft.publicData.regionName.trim(),
-            gridX: String(draft.publicData.gridX).trim(),
-            gridY: String(draft.publicData.gridY).trim(),
-            educationOfficeCode: draft.publicData.educationOfficeCode.trim().toUpperCase(),
-            schoolCode: draft.publicData.schoolCode.trim(),
-            uvAreaNo: String(draft.publicData.uvAreaNo || '').trim(),
-          },
-        },
-        members,
-        folders: folderPayloads,
-        oldFolderIds: (data.driveFolders || []).map((f) => f.id),
+        patch,
+        full: { ...full, admins: members.filter((m) => m.data.role === 'admin').map((m) => ({ name: m.data.name, email: m.data.email })),
+          adminEmails: members.filter((m) => m.data.role === 'admin').map((m) => m.data.email) },
+        members: { upserts, removed },
+        folders: folderChanges,
+        roomMoves,
       });
       onClose();
     } catch (err) {
@@ -1644,7 +1738,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
   );
 
   return (
-    <Modal title="설정" onClose={onClose} wide>
+    <Modal title="설정" onClose={requestClose} wide>
       <form className="modal-form settings-form" onSubmit={save}>
         <div className="settings-group">
           {groupHead('school', '학교 · 학급')}
@@ -1690,14 +1784,14 @@ function SettingsModal({ data, actions, mode, onClose }) {
         <fieldset>
           <legend>특별실 설정</legend>
           {draft.rooms.map((room, i) => listRow(`room-${i}`,
-            <input value={room} aria-label="특별실 이름"
-              onChange={(e) => set({ rooms: draft.rooms.map((x, j) => (j === i ? e.target.value : x)) })} />,
+            <input value={room.name} aria-label="특별실 이름"
+              onChange={(e) => set({ rooms: draft.rooms.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />,
             () => set({ rooms: draft.rooms.filter((_, j) => j !== i) }),
             () => set({ rooms: move(draft.rooms, i, -1) }),
             () => set({ rooms: move(draft.rooms, i, 1) })))}
           <button type="button" className="btn btn-small settings-add"
-            onClick={() => set({ rooms: [...draft.rooms, ''] })}>특별실 추가</button>
-          <p className="hint">특별실 이름을 바꾸면 이미 잡힌 예약은 옛 이름으로 남아요. 예약이 없는 시점에 바꾸는 게 좋아요.</p>
+            onClick={() => set({ rooms: [...draft.rooms, { orig: '', name: '' }] })}>특별실 추가</button>
+          <p className="hint">특별실 이름을 바꾸면 오늘 이후 예약도 새 이름으로 바뀌어요. 지난 예약은 옛 이름으로 남아요.</p>
         </fieldset>
 
         <fieldset>
@@ -1742,12 +1836,17 @@ function SettingsModal({ data, actions, mode, onClose }) {
               <input value={f.url} placeholder="드라이브 폴더 링크" aria-label="폴더 링크"
                 onChange={(e) => setFolders(folders.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)))} />
             </span>,
-            () => setFolders(folders.filter((_, j) => j !== i)),
-            () => setFolders(move(folders, i, -1)),
-            () => setFolders(move(folders, i, 1))))}
+            () => { setFolders(folders.filter((_, j) => j !== i)); set({ foldersManual: true }); },
+            () => { setFolders(move(folders, i, -1)); set({ foldersManual: true }); },
+            () => { setFolders(move(folders, i, 1)); set({ foldersManual: true }); }))}
           <button type="button" className="btn btn-small settings-add"
-            onClick={() => setFolders([...folders, { id: null, name: '', url: '' }])}>폴더 추가</button>
-          <p className="hint">하단에는 앞의 4개 폴더가 보여요. 여기서 고친 폴더는 자동 동기화가 덮어쓰지 않아요.</p>
+            onClick={() => { setFolders([...folders, { id: null, name: '', url: '' }]); set({ foldersManual: true }); }}>폴더 추가</button>
+          <label className="check-toggle">
+            <input type="checkbox" checked={!draft.foldersManual} onChange={(e) => set({ foldersManual: !e.target.checked })} />
+            공유드라이브에서 폴더 자동으로 가져오기
+            <span className="check-toggle-note">폴더를 추가·삭제하거나 순서를 바꾸면 꺼져요</span>
+          </label>
+          <p className="hint">하단에는 앞의 4개 폴더가 보여요. 여기서 고친 폴더 이름·링크는 자동 가져오기가 덮어쓰지 않아요.</p>
           <label className="field-label">첨부 자동 업로드 폴더 (공유드라이브 폴더 링크, 선택)
             <input value={draft.attachmentFolder} placeholder="비워 두면 첨부가 문서에 직접 저장돼요"
               onChange={(e) => set({ attachmentFolder: e.target.value })} />
@@ -1914,7 +2013,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
         </div>
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">
-          <button type="button" className="btn" onClick={onClose}>취소</button>
+          <button type="button" className="btn" onClick={requestClose}>취소</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? '저장 중…' : '설정 저장'}</button>
         </div>
       </form>
