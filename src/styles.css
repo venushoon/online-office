@@ -759,6 +759,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .save-status p { margin: 0; }
 .save-status p + p { margin-top: 6px; }
 .room-gone { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.mine-list { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow-y: auto; }
+.mine-list li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px dashed var(--line); }
+.mine-list li:first-child { border-top: 0; }
+.mine-title { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; cursor: pointer; font: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.mine-title:hover { text-decoration: underline; }
+.mine-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.trash-link { border: 0; background: none; padding: 4px 8px; margin-top: 4px; cursor: pointer; font: inherit; color: var(--accent); text-decoration: underline; }
 @media print {
   .confirm-bar { display: none !important; }
   .topbar, .panel-tasks, .board-trio, .panel-drive, .footer, .banner { display: none !important; }
@@ -774,5 +781,5 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   .week-row.today { background: #fff !important; }
   .week-row.today .date-chip { background: #fff !important; border: 2px solid #222; color: #222 !important; }
   .week-row.today .date-chip strong { color: #000 !important; }
-  .save-status { display: none !important; }
+  .save-status, .panel-mine { display: none !important; }
 }

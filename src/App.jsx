@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { useDashboard, OVERDUE_DAYS } from './lib/useDashboard.js';
+import { useDashboard, nowStamp, OVERDUE_DAYS, TRASH_DAYS } from './lib/useDashboard.js';
 import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
   DAY_NAMES, todayISO, weekDates, monthCells, addDays,
@@ -73,7 +73,7 @@ function Panel({ title, badge, children, action, className = '' }) {
   );
 }
 async function confirmDelete(actions, collection, id, label = '이 항목') {
-  if (!window.confirm(`${label} 삭제할까요?`)) return;
+  if (!window.confirm(`${label} 삭제할까요?\n${TRASH_DAYS}일 동안 화면 맨 아래 '삭제한 글'에서 되살릴 수 있어요.`)) return;
   try { await actions.deleteItem(collection, id); }
   catch (err) { window.alert(`삭제하지 못했어요: ${err.message}`); }
 }
@@ -118,6 +118,140 @@ function SaveStatus({ online, unsynced, writeError, clearWriteError }) {
     </div>
   );
 }
+const nameOf = (who, email) => who.roster.find((m) => m.id === email)?.name || email || '';
+
+/* ---------- 내가 볼 것: 아직 확인하지 않은 글 + 오늘·내일 마감 ---------- */
+const KIND_NAMES = {
+  notices: '공지', tasks: '할일', documents: '공문', trips: '부재', meetings: '회의록', reservations: '예약',
+};
+function MyPanel({ data, actions, who, today, classes, useClassCheck }) {
+  const [openKey, setOpenKey] = useState('');
+  const [busy, setBusy] = useState('');
+  const tomorrow = addDays(today, 1);
+  const rows = ['notices', 'tasks', 'documents'].flatMap((kind) => (data[kind] || []).map((item) => {
+    const targets = item.confirmTargets || [];
+    const toConfirm = Boolean(item.confirmRequired) && (!targets.length || targets.includes(who.me))
+      && !item.confirmations?.[who.me];
+    const submitted = useClassCheck && kind === 'tasks' && classes.every((c) => item.submissions?.[c.id]);
+    const due = kind !== 'notices' && !item.done && !submitted && (item.dueDate === today || item.dueDate === tomorrow);
+    return { kind, item, toConfirm, due, key: `${kind}-${item.id}` };
+  })).filter((r) => r.toConfirm || r.due)
+    .sort((a, b) => Number(b.due) - Number(a.due)
+      || String(a.item.dueDate || a.item.date).localeCompare(String(b.item.dueDate || b.item.date)));
+  if (!rows.length) return null;
+  const shown = rows.find((r) => r.key === openKey);
+  const run = async (key, fn) => {
+    setBusy(key);
+    try { await fn(); }
+    catch (err) { window.alert(`저장하지 못했어요: ${err.message}`); }
+    finally { setBusy(''); }
+  };
+  const confirmButton = (r) => r.toConfirm && (
+    <button type="button" className="btn btn-mini confirm-btn" disabled={busy === r.key}
+      onClick={() => run(r.key, () => actions.toggleConfirm(r.kind, r.item.id, who.me, true))}>확인</button>
+  );
+  return (
+    <Panel className="panel-mine" title="내가 볼 것" badge={`${rows.length}건`}>
+      <ul className="mine-list">
+        {rows.map((r) => (
+          <li key={r.key}>
+            {r.kind !== 'notices' && <DoneCheck kind={r.kind} item={r.item} who={who} actions={actions} />}
+            <span className="label">{KIND_NAMES[r.kind]}</span>
+            <button type="button" className="mine-title" onClick={() => setOpenKey(r.key)}>{r.item.title}</button>
+            {r.due && <span className="deadline-tag urgent">{deadlineInfo(r.item.dueDate, today).label}</span>}
+            {confirmButton(r)}
+          </li>
+        ))}
+      </ul>
+      {shown && (
+        <Modal title={shown.item.title} onClose={() => setOpenKey('')}>
+          {shown.kind !== 'notices' && <p className="hint">{formatKoreanDate(shown.item.dueDate)}</p>}
+          {shown.item.body && <p className="mine-body">{shown.item.body}</p>}
+          <AttachmentList attachments={shown.item.attachments} />
+          <div className="modal-actions">{confirmButton(shown)}</div>
+        </Modal>
+      )}
+    </Panel>
+  );
+}
+
+/* ---------- 삭제한 글 ---------- */
+function TrashModal({ actions, who, settings, onClose }) {
+  const [items, setItems] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = () => actions.listDeleted().then(setItems)
+    .catch((err) => { setItems([]); setError(`불러오지 못했어요: ${err.message}`); });
+  // 데모는 저장이 다음 화면 갱신에 반영되므로 actions가 바뀔 때마다가 아니라 직접 다시 부른다
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 반복 예약을 한 번에 지운 것은 한 줄로 묶는다
+  const groups = [...(items || []).reduce((map, x) => {
+    const key = x.seriesId ? `${x.seriesId}|${x.deletedAt}` : `${x.kind}-${x.id}`;
+    return map.set(key, [...(map.get(key) || []), x]);
+  }, new Map())];
+  const periods = getPeriods(settings);
+  const titleOf = (list) => {
+    const x = list[0];
+    if (x.kind === 'reservations') {
+      const dates = list.map((r) => r.date).sort();
+      return `${x.room} ${formatKoreanDate(dates[0])} ${reservationLabel(x, periods)} ${x.classLabel || ''}${list.length > 1 ? ` 외 ${list.length - 1}일` : ''}`;
+    }
+    return x.title || `${x.name || ''} ${x.type || ''}`;
+  };
+  const ids = (list) => list.map((x) => x.id);
+  const act = async (fn, done) => {
+    setBusy(true); setError('');
+    try {
+      await fn();
+      setItems((prev) => prev.filter((x) => !done.includes(x.id)));
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+  const restore = (list) => {
+    const { kind } = list[0];
+    if (kind !== 'reservations') return act(() => actions.restoreItems(kind, ids(list)), ids(list));
+    const free = [];
+    return act(async () => {
+      // 지운 사이에 같은 교시가 다시 예약됐으면 되살리지 않는다
+      const dates = list.map((r) => r.date).sort();
+      const booked = await actions.findReservations({ from: dates[0], to: dates[dates.length - 1] });
+      list.forEach((r) => {
+        const mine = reservationTimeRange(r, periods);
+        const taken = booked.some((b) => {
+          const other = reservationTimeRange(b, periods);
+          return b.room === r.room && b.date === r.date && mine.start < other.end && other.start < mine.end;
+        });
+        if (!taken) free.push(r.id);
+      });
+      if (!free.length) throw new Error('그 교시에 다른 예약이 있어 되살릴 수 없어요.');
+      await actions.restoreItems(kind, free);
+      if (free.length < list.length) window.alert(`${list.length - free.length}일은 다른 예약이 있어 되살리지 않았어요.`);
+    }, free);
+  };
+  return (
+    <Modal title="삭제한 글" onClose={onClose}>
+      <p className="hint modal-hint">지운 지 {TRASH_DAYS}일 안의 글이에요. 개인정보를 잘못 올린 글은 ‘완전 삭제’해 주세요.</p>
+      {items === null && <p className="empty">불러오는 중이에요…</p>}
+      {items?.length === 0 && !error && <p className="empty">삭제한 글이 없어요.</p>}
+      {groups.map(([key, list]) => (
+        <div key={key} className="row-item">
+          <div className="row-main">
+            <strong><span className="label">{KIND_NAMES[list[0].kind]}</span>{titleOf(list)}</strong>
+            <span>{nameOf(who, list[0].deletedBy)} · {list[0].deletedAt.slice(5)} 삭제</span>
+          </div>
+          <span className="head-actions">
+            <button type="button" className="btn btn-mini" disabled={busy} onClick={() => restore(list)}>되살리기</button>
+            <button type="button" className="btn btn-mini" disabled={busy}
+              onClick={() => { if (window.confirm('완전히 삭제할까요? 되살릴 수 없어요.')) act(() => actions.purgeItems(list[0].kind, ids(list)), ids(list)); }}>완전 삭제</button>
+          </span>
+        </div>
+      ))}
+      {error && <p className="error">{error}</p>}
+    </Modal>
+  );
+}
+
 /* ---------- 선생님별 확인 ---------- */
 // who: { me: 내 이메일, roster: [{id, name}], isAdmin }
 const DEMO_MEMBERS = [
@@ -566,6 +700,7 @@ export default function App() {
       || (settings.admins || []).some((a) => a.email && a.email === user?.email);
   const [modal, setModal] = useState(null); // {kind, item?}
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
   const [myClass, setMyClass] = useState(() => localStorage.getItem('online-office-my-class') || 'g4');
   const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
 
@@ -651,6 +786,7 @@ export default function App() {
       {mode === 'firebase' && <SaveStatus {...saveState} />}
 
       <main className="board">
+        <MyPanel data={data} actions={actions} who={who} today={today} classes={classes} useClassCheck={settings.useClassCheck} />
         <div className="board-top">
           <NoticesPanel data={data} actions={actions} openModal={openModal} who={who} />
           <EventsPanel
@@ -671,7 +807,10 @@ export default function App() {
         행사 일정은 네이버웍스 캘린더에서 입력하고, 이 화면은 행사명만 불러와요.
         할일·안내·공문은 교직원 누구나 적을 수 있어요.
         {mode === 'demo' && ' 지금은 예시 데이터로 동작하는 데모예요. 입력한 내용은 이 브라우저에 저장돼요.'}
+        <br />
+        <button type="button" className="trash-link" onClick={() => setTrashOpen(true)}>삭제한 글</button>
       </footer>
+      {trashOpen && <TrashModal actions={actions} who={who} settings={settings} onClose={() => setTrashOpen(false)} />}
 
       {modal && (
         <ItemModal
@@ -872,13 +1011,17 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
       if (['notices', 'tasks', 'documents'].includes(kind)) {
         const targets = form.confirmRequired && form.confirmTargets
           ? form.confirmTargets.filter((id) => who.roster.some((m) => m.id === id)) : [];
-        payload = { ...payload, confirmTargets: targets, ...(editing ? {} : { createdBy: who.me }) };
+        payload = { ...payload, confirmTargets: targets };
+      }
+      if (!editing) {
+        payload = { ...payload, createdBy: who.me };
+        if (repeatItems) repeatItems = repeatItems.map((r) => ({ ...r, createdBy: who.me }));
       }
       if (editing && form.resetConfirm) payload = { ...payload, confirmations: {} };
       if (editing) {
         // 바꾼 칸만 저장한다. 예약은 방·날짜·교시가 한 묶음이라 전부 쓴다
         const keys = kind === 'reservations' ? Object.keys(payload) : changedKeys(item, payload);
-        const patch = Object.fromEntries(keys.map((k) => [k, payload[k]]));
+        const patch = { ...Object.fromEntries(keys.map((k) => [k, payload[k]])), updatedBy: who.me, updatedAt: nowStamp() };
         let base = item;
         while (keys.length) {
           const result = await actions.editItem(kind, item.id, patch, base);
@@ -1019,7 +1162,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
               try {
                 const ids = all
                   ? (await actions.findReservations({ from: item.date, seriesId: item.seriesId })).map((r) => r.id) : [item.id];
-                if (!window.confirm(all ? `이 날짜부터 반복 예약 ${ids.length}건을 삭제할까요?` : '이 날짜 예약만 삭제할까요?')) return;
+                if (!window.confirm(`${all ? `이 날짜부터 반복 예약 ${ids.length}건을 삭제할까요?` : '이 날짜 예약만 삭제할까요?'}\n${TRASH_DAYS}일 동안 '삭제한 글'에서 되살릴 수 있어요.`)) return;
                 await actions.deleteItems('reservations', ids);
                 onClose();
               } catch (err) { setError(`삭제하지 못했어요: ${err.message}`); }
@@ -1050,6 +1193,13 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
         </>)}
         {hasAttachments && (
           <AttachmentPicker attachments={form.attachments} settings={settings} onChange={(attachments) => set({ attachments })} />
+        )}
+        {editing && (item.createdBy || item.updatedBy) && (
+          <p className="hint modal-hint">
+            {[item.createdBy && `작성 ${nameOf(who, item.createdBy)}`,
+              item.updatedBy && `마지막 수정 ${nameOf(who, item.updatedBy)} ${String(item.updatedAt || '').slice(5)}`]
+              .filter(Boolean).join(' · ')}
+          </p>
         )}
         {error && <p className="error">{error}</p>}
         <div className="modal-actions">

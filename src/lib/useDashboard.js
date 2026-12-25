@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { isFirebaseConfigured, loadFirebase } from './firebase.js';
 import { makeSeed, DEFAULT_SETTINGS, DEFAULT_PERIODS } from './seed.js';
 import { uid, addDays, monthCells, todayISO } from './date.js';
@@ -13,6 +13,11 @@ export const OVERDUE_DAYS = 90; // 마감 지남 목록에 보여 줄 기간
 const LIST_DAYS = 120; // 공지·회의록을 처음에 보여 줄 기간
 const RESERVATION_AHEAD_DAYS = 45; // 특별실 예약을 미리 불러올 기간
 const QUEUE_WAIT_MS = 6000; // 이만큼 지나도 서버 확인이 없으면 '저장 대기'로 안내
+export const TRASH_DAYS = 30; // 삭제함에 보여 줄 기간
+// 삭제하면 바로 지우지 않고 deletedAt을 적어 두는 컬렉션 (되살릴 수 있게)
+const TRASH_KINDS = ['notices', 'tasks', 'documents', 'trips', 'meetings', 'reservations'];
+const alive = (item) => !item.deletedAt;
+export const nowStamp = () => new Date().toLocaleString('sv-SE').slice(0, 16);
 const DATE_FIELD = {
   events: 'date', reservations: 'date', tasks: 'dueDate', documents: 'dueDate', notices: 'date', meetings: 'date',
 };
@@ -212,7 +217,7 @@ export function useDashboard() {
               if (cancelled) return;
               (parts[name] ||= {})[part] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
               const merged = new Map(Object.values(parts[name]).flat().map((item) => [item.id, item]));
-              next[name] = [...merged.values()];
+              next[name] = [...merged.values()].filter(alive);
               setData({ ...next });
             }, (e) => { if (stillCurrent()) setAuthError(`데이터 불러오기 실패(${name}): ${e.message}`); }));
           };
@@ -247,9 +252,11 @@ export function useDashboard() {
           const checkOlder = async (name) => {
             try {
               const snap = await getDocs(query(collection(db, name),
-                where(DATE_FIELD[name], '<', from[name]), orderBy(DATE_FIELD[name], 'desc'), limit(1)));
+                where(DATE_FIELD[name], '<', from[name]), orderBy(DATE_FIELD[name], 'desc'), limit(20)));
               if (cancelled || !stillCurrent()) return;
-              next.older = { ...next.older, [name]: snap.docs[0]?.data()[DATE_FIELD[name]] || '' };
+              // 지운 글뿐이면 더 볼 것이 없어도 되지만, 20건 넘게 지웠으면 그 뒤를 다시 찾는다
+              const found = snap.docs.find((d) => alive(d.data())) || snap.docs[19];
+              next.older = { ...next.older, [name]: found?.data()[DATE_FIELD[name]] || '' };
               setData({ ...next });
             } catch { /* 확인하지 못하면 버튼만 안 보임 */ }
           };
@@ -358,7 +365,7 @@ export function useDashboard() {
     loadOlder(name) { rangeRef.current?.older(name); },
     // 예약 겹침·반복 묶음은 화면에 없는 기간도 봐야 하므로 저장·삭제 직전에 서버에서 확인한다
     async findReservations({ from, to, seriesId }) {
-      const inRange = (r) => (!from || r.date >= from) && (!to || r.date <= to) && (!seriesId || r.seriesId === seriesId);
+      const inRange = (r) => alive(r) && (!from || r.date >= from) && (!to || r.date <= to) && (!seriesId || r.seriesId === seriesId);
       if (mode === 'demo') return data.reservations.filter(inRange);
       let found = [];
       await fsWrite(async ({ collection, query, where, getDocsFromServer }, db) => {
@@ -369,7 +376,7 @@ export function useDashboard() {
       return found;
     },
     async setDone(kind, id, done, email) {
-      const doneAt = done ? new Date().toLocaleString('sv-SE').slice(0, 16) : '';
+      const doneAt = done ? nowStamp() : '';
       await actions.updateItem(kind, id, { done, doneBy: done ? email : '', doneAt });
     },
     async addItem(collectionName, item) {
@@ -395,7 +402,7 @@ export function useDashboard() {
       const gone = '그사이 삭제된 글이에요.';
       if (mode === 'demo') {
         const current = data[collectionName].find((x) => x.id === id);
-        if (!current) throw new Error(gone);
+        if (!current || !alive(current)) throw new Error(gone);
         const clash = conflictKeys(opened, current, patch);
         if (clash.length) return { ok: false, clash, current };
         await actions.updateItem(collectionName, id, patch);
@@ -407,7 +414,7 @@ export function useDashboard() {
         const ref = doc(db, collectionName, id);
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(ref);
-          if (!snap.exists()) throw new Error(gone);
+          if (!snap.exists() || !alive(snap.data())) throw new Error(gone);
           const current = { id, ...snap.data() };
           const clash = conflictKeys(opened, current, patch);
           result = clash.length ? { ok: false, clash, current } : { ok: true };
@@ -417,6 +424,10 @@ export function useDashboard() {
       return result;
     },
     async deleteItem(collectionName, id) {
+      if (TRASH_KINDS.includes(collectionName)) {
+        await actions.deleteItems(collectionName, [id]);
+        return;
+      }
       if (mode === 'demo') {
         mutateDemo((d) => {
           d[collectionName] = d[collectionName].filter((x) => x.id !== id);
@@ -508,7 +519,7 @@ export function useDashboard() {
     },
     // 선생님별 확인: 내 칸만 써서 다른 선생님 기록을 덮지 않음
     async toggleConfirm(kind, id, email, confirmed) {
-      const stamp = new Date().toLocaleString('sv-SE').slice(0, 16);
+      const stamp = nowStamp();
       if (mode === 'demo') {
         mutateDemo((d) => {
           const it = d[kind].find((x) => x.id === id);
@@ -536,7 +547,51 @@ export function useDashboard() {
         await track(batch.commit());
       });
     },
+    // 삭제: 표시만 해 두고 화면에서 감춘다
     async deleteItems(collectionName, ids) {
+      const mark = { deletedAt: nowStamp(), deletedBy: mode === 'demo' ? 'admin@demo' : user.email };
+      if (mode === 'demo') {
+        mutateDemo((d) => { d[collectionName].forEach((x) => { if (ids.includes(x.id)) Object.assign(x, mark); }); return d; });
+        return;
+      }
+      await fsWrite(async ({ doc, writeBatch }, db) => {
+        const batch = writeBatch(db);
+        ids.forEach((id) => batch.update(doc(db, collectionName, id), mark));
+        await track(batch.commit());
+      });
+    },
+    async listDeleted() {
+      const since = `${addDays(todayISO(), -TRASH_DAYS)} 00:00`;
+      let found = [];
+      if (mode === 'demo') {
+        found = TRASH_KINDS.flatMap((kind) => (data[kind] || []).filter((x) => x.deletedAt >= since).map((x) => ({ ...x, kind })));
+      } else {
+        await fsWrite(async ({ collection, query, where, getDocs }, db) => {
+          const lists = await Promise.all(TRASH_KINDS.map(async (kind) => {
+            const snap = await getDocs(query(collection(db, kind), where('deletedAt', '>=', since)));
+            return snap.docs.map((d) => ({ id: d.id, ...d.data(), kind }));
+          }));
+          found = lists.flat();
+        });
+      }
+      return found.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+    },
+    async restoreItems(collectionName, ids) {
+      if (mode === 'demo') {
+        mutateDemo((d) => {
+          d[collectionName].forEach((x) => { if (ids.includes(x.id)) { delete x.deletedAt; delete x.deletedBy; } });
+          return d;
+        });
+        return;
+      }
+      await fsWrite(async ({ doc, writeBatch, deleteField }, db) => {
+        const batch = writeBatch(db);
+        ids.forEach((id) => batch.update(doc(db, collectionName, id), { deletedAt: deleteField(), deletedBy: deleteField() }));
+        await track(batch.commit());
+      });
+    },
+    // 삭제함에서 완전히 지우기 (되살릴 수 없음)
+    async purgeItems(collectionName, ids) {
       if (mode === 'demo') {
         mutateDemo((d) => { d[collectionName] = d[collectionName].filter((x) => !ids.includes(x.id)); return d; });
         return;
@@ -576,5 +631,13 @@ export function useDashboard() {
 
   const saveState = { online, unsynced, writeError, clearWriteError: () => setWriteError('') };
 
-  return { mode, user, member, data, actions, authError, storageError, saveState, signIn, signOut, getDriveAccessToken, getIdToken };
+  // 데모는 삭제 표시한 글도 data에 남아 있으므로 화면에는 빼고 넘긴다
+  const view = useMemo(() => {
+    if (mode !== 'demo' || !data) return data;
+    const shown = { ...data };
+    TRASH_KINDS.forEach((kind) => { shown[kind] = (data[kind] || []).filter(alive); });
+    return shown;
+  }, [mode, data]);
+
+  return { mode, user, member, data: view, actions, authError, storageError, saveState, signIn, signOut, getDriveAccessToken, getIdToken };
 }

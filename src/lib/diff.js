@@ -18,5 +18,6 @@ export const sameValue = (a, b) => (isBlank(a) && isBlank(b)) || stable(a) === s
 export const changedKeys = (before, after) => Object.keys(after).filter((k) => !sameValue(before?.[k], after[k]));
 
 // 창을 연 뒤 다른 사람이 바꾼 칸 가운데, 내가 다른 값으로 덮으려는 칸
-export const conflictKeys = (opened, current, patch) => Object.keys(patch).filter((k) => k !== 'confirmations'
+const NOT_CONTENT = ['confirmations', 'updatedBy', 'updatedAt'];
+export const conflictKeys = (opened, current, patch) => Object.keys(patch).filter((k) => !NOT_CONTENT.includes(k)
   && !sameValue(opened?.[k], current?.[k]) && !sameValue(current?.[k], patch[k]));
