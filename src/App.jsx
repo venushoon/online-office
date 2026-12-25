@@ -1713,6 +1713,20 @@ function setGradeCount(classes, grade, count, original, isMine) {
   return [...rest.slice(0, at), ...block, ...rest.slice(at)];
 }
 
+// 직접 적은 이름이 'N학년' 꼴이고 그 학년이 2학급 이상이 되면 명패 규칙(1반, 2반)에 맞춘다
+function tidyGrade(classes, id, original) {
+  const found = parseClass(classes.find((c) => c.id === id)?.label || '');
+  if (!found) return classes;
+  const isMine = (c) => parseClass(c.label)?.grade === found.grade;
+  const mine = classes.filter(isMine);
+  if (mine.length < 2) return classes;
+  // 반을 나누지 않은 칸이 있는데 '1반'을 적었으면, 원래 있던 칸이 1반(id)을 이어받는다
+  const hasPlain = mine.some((c) => c.id !== id && parseClass(c.label).ban === 0);
+  const list = hasPlain && found.ban === 1
+    ? classes.map((c) => (c.id === id ? { ...c, label: found.grade } : c)) : classes;
+  return setGradeCount(list, found.grade, mine.length, original, isMine);
+}
+
 function ClassEditor({ classes, original, onChange }) {
   // 이름을 적는 중인 칸은 '3학년'까지만 쳐도 명패로 옮겨 가지 않게 붙잡아 둔다
   const [editingId, setEditingId] = useState('');
@@ -1767,7 +1781,11 @@ function ClassEditor({ classes, original, onChange }) {
             <input value={c.label} aria-label="학급 이름" placeholder="예: 특수학급" autoFocus={c.id === editingId}
               style={{ width: `${Math.min(14, Math.max(7, c.label.length + 1))}em` }}
               onFocus={() => setEditingId(c.id)}
-              onBlur={() => { setEditingId(''); if (!c.label.trim()) remove(c.id); }}
+              onBlur={() => {
+                setEditingId('');
+                if (!c.label.trim()) remove(c.id);
+                else onChange(tidyGrade(classes, c.id, original));
+              }}
               onChange={(e) => onChange(classes.map((x) => (x.id === c.id ? { ...x, label: e.target.value } : x)))}
               onKeyDown={(e) => {
                 if (e.key !== 'Enter') return;
@@ -1927,6 +1945,11 @@ function SettingsModal({ data, actions, mode, onClose }) {
     const { classes, rooms, periods } = full;
     if (!full.schoolName) { setError('학교 이름을 입력해 주세요.'); return; }
     if (draft.useClassCheck && classes.length === 0) { setError('학급을 하나 이상 입력해 주세요.'); return; }
+    const classNames = classes.map((c) => c.label.replace(/\s/g, ''));
+    // 학급을 바꾼 경우에만 확인한다 (다른 설정 저장까지 막지 않게)
+    if (!sameValue(classes, before.classes) && new Set(classNames).size !== classNames.length) {
+      setError('학급 이름이 겹쳐요.'); return;
+    }
     if (rooms.length === 0) { setError('특별실을 하나 이상 입력해 주세요.'); return; }
     if (new Set(rooms).size !== rooms.length) { setError('특별실 이름이 겹쳐요.'); return; }
     if (periods.length === 0) { setError('시정표에 교시를 하나 이상 입력해 주세요.'); return; }
