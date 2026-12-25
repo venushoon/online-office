@@ -582,7 +582,8 @@ function PublicDataBar({ publicData, settings, today }) {
   const hasWeather = showWeather && weather;
   const hasAir = showAir && air;
   const menu = meal?.menu || [];
-  const hasMeal = showMeal && menu.length > 0;
+  // 급식이 없는 날(빈 메뉴)도 칸은 남긴다. meal 자체가 없으면(조회 실패·키 없음) 숨긴다
+  const hasMeal = showMeal && Boolean(meal);
   if (!hasWeather && !hasAir && !hasMeal) {
     return (
       <div className="public-strip public-strip-empty" aria-label="오늘 날씨·대기질·급식">
@@ -669,6 +670,7 @@ function PublicDataBar({ publicData, settings, today }) {
             <span className="strip-lab-unit">{mealCalories(meal.calories)}</span>
           </div>
           <div className="strip-main strip-meal">
+            {menu.length === 0 && <span>오늘은 급식이 없어요</span>}
             {mealLines.map((line, i) => (
               <span key={i}>{line.join(' · ')}</span>
             ))}
