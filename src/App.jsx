@@ -703,8 +703,10 @@ export default function App() {
   const [modal, setModal] = useState(null); // {kind, item?}
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
-  const [myClass, setMyClass] = useState(() => localStorage.getItem('online-office-my-class') || 'g4');
-  const effectiveClass = mode === 'firebase' && member?.classId ? member.classId : myClass;
+  const [myClass, setMyClass] = useState(() => localStorage.getItem('online-office-my-class') || '');
+  // 교직원 명단에 정해 둔 학급이 먼저. 지워진 학급이면 직접 고르게 둔다
+  const memberClass = mode === 'firebase' ? classes.find((c) => c.id === member?.classId) : null;
+  const effectiveClass = memberClass?.id || (classes.some((c) => c.id === myClass) ? myClass : '');
 
   if (mode === 'firebase' && !user) {
     return (
@@ -758,10 +760,14 @@ export default function App() {
                 className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
             </div>
           )}
-          {settings.useClassCheck && !(mode === 'firebase' && member?.classId) && (
+          {settings.useClassCheck && memberClass && (
+            <span className="class-select">내 학급 <b>{memberClass.label}</b></span>
+          )}
+          {settings.useClassCheck && !memberClass && (
             <label className="class-select">
               내 학급
               <select value={effectiveClass} onChange={(e) => { setMyClass(e.target.value); localStorage.setItem('online-office-my-class', e.target.value); }}>
+                <option value="">선택 안 함</option>
                 {classes.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </label>
@@ -1915,7 +1921,11 @@ function SettingsModal({ data, actions, mode, onClose }) {
   });
   const buildMembers = (d) => d.members.filter((m) => m.email.trim() || m.name.trim()).map((m) => ({
     id: m.id || '',
-    data: { name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role, ...(m.classId ? { classId: m.classId } : {}) },
+    data: {
+      name: m.name.trim(), email: m.email.trim().toLowerCase(), role: m.role,
+      // 빈 값도 보내야 '학급 없음'이 저장된다. 목록에서 지운 학급도 비운다
+      classId: d.classes.some((c) => c.id === m.classId && c.label.trim()) ? m.classId : '',
+    },
   }));
   const buildFolders = (list) => list.filter((f) => f.name.trim() || f.url.trim()).map((f, index) => {
     const changed = !f.id || f.name.trim() !== f.origName || f.url.trim() !== f.origUrl;
@@ -2237,14 +2247,20 @@ function SettingsModal({ data, actions, mode, onClose }) {
           <p className="hint settings-note">
             여기에 등록된 이메일만 로그인해서 볼 수 있어요. 학교 계정을 권해요.
             관리자는 설정 메뉴까지 열 수 있고, 교직원은 할일·공지·예약 등을 입력할 수 있어요.
+            학급을 정하면 제출 체크의 '내 학급'에 자동으로 표시돼요.
           </p>
           {draft.members.map((m, i) => (
-            <div className="settings-row" key={`member-${i}`}>
+            <div className="settings-row settings-member-row" key={`member-${i}`}>
               <span className="settings-folder-inputs settings-member-inputs">
                 <input value={m.name} placeholder="이름" aria-label="교직원 이름"
                   onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
                 <input value={m.email} placeholder="학교 계정 이메일" aria-label="교직원 이메일"
                   onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, email: e.target.value } : x)) })} />
+                <select value={draft.classes.some((c) => c.id === m.classId) ? m.classId : ''} aria-label="담당 학급"
+                  onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, classId: e.target.value } : x)) })}>
+                  <option value="">학급 없음</option>
+                  {draft.classes.filter((c) => c.label.trim()).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
                 <select value={m.role} aria-label="권한"
                   onChange={(e) => set({ members: draft.members.map((x, j) => (j === i ? { ...x, role: e.target.value } : x)) })}>
                   <option value="teacher">교직원</option>
