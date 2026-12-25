@@ -70,7 +70,7 @@ function fetchWorksEvents_() {
   if (!service.hasAccess()) throw new Error('웍스 인증이 없습니다. authorizeWorks를 실행해 실행 로그의 주소로 인증하세요.');
   const calendarId = PropertiesService.getScriptProperties().getProperty('TARGET_CALENDAR_ID');
   if (!calendarId) throw new Error('Script Properties에 TARGET_CALENDAR_ID를 먼저 저장하세요.');
-  const out = [], seen = {};
+  const components = [];
   const start = new Date(); start.setDate(start.getDate() - 7);
   // 웍스 API는 한 번에 최대 31일이라 30일씩 나눠 조회 (지난 7일~앞으로 60일)
   for (let offset = 0; offset < 68; offset += 30) {
@@ -84,28 +84,218 @@ function fetchWorksEvents_() {
     if (res.getResponseCode() !== 200) throw new Error('웍스 일정 조회 실패 (' + res.getResponseCode() + '): ' + res.getContentText().slice(0, 300));
     const data = JSON.parse(res.getContentText());
     (data.events || []).forEach(function (item) {
-      (item.eventComponents || []).forEach(function (ev) {
-        const title = String(ev.summary || '').trim();
-        if (!title || !ev.start) return;
-        const startDate = String(ev.start.date || ev.start.dateTime || '').slice(0, 10);
-        if (!startDate) return;
-        // 여러 날 행사면 날짜마다 표시 (종일 행사의 종료일은 제외)
-        let endDate = startDate;
-        if (ev.end && ev.end.date) {
-          const d = new Date(ev.end.date + 'T00:00:00+09:00'); d.setDate(d.getDate() - 1);
-          endDate = Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd');
-        } else if (ev.end && ev.end.dateTime) endDate = String(ev.end.dateTime).slice(0, 10);
-        if (endDate < startDate) endDate = startDate;
-        for (let d = new Date(startDate + 'T00:00:00+09:00'); ; d.setDate(d.getDate() + 1)) {
-          const date = Utilities.formatDate(d, 'Asia/Seoul', 'yyyy-MM-dd');
-          const key = date + '|' + title;
-          if (!seen[key]) { seen[key] = true; out.push({ date: date, title: title }); }
-          if (date >= endDate) break;
-        }
-      });
+      (item.eventComponents || []).forEach(function (ev) { components.push(ev); });
     });
   }
+  const first = Utilities.formatDate(start, 'Asia/Seoul', 'yyyy-MM-dd');
+  return expandEvents_(components, first, addDaysISO_(first, 67));
+}
+
+/**
+ * 일정 목록을 [{ date, title }]로 바꾼다. first~last는 동기화 기간.
+ * 웍스는 반복 일정을 날짜별로 주지 않고 규칙(recurrence)이 붙은 원본과,
+ * 따로 고친 날(recurringEventId)을 함께 주므로 여기서 펼친다.
+ */
+function expandEvents_(components, first, last) {
+  const out = [], seen = {};
+  const add = function (from, to, title) {
+    for (let date = from < first ? first : from; date <= to; date = addDaysISO_(date, 1)) {
+      const key = date + '|' + title;
+      if (!seen[key]) { seen[key] = true; out.push({ date: date, title: title }); }
+    }
+  };
+  // 조회 구간이 겹치면 같은 일정이 두 번 온다. 같은 eventId끼리 묶어 한 번만 펼친다
+  const masters = {}, changed = {}, done = {};
+  components.forEach(function (ev) {
+    if (!ev.start) return;
+    const id = ev.eventId || (ev.summary + '|' + JSON.stringify(ev.start));
+    const key = id + '|' + (ev.recurringEventId || '') + '|' + JSON.stringify(ev.start);
+    if (done[key]) return;
+    done[key] = true;
+    if (ev.recurringEventId) {
+      const original = icalTime_(ev.recurringEventId);
+      if (original) (changed[id] = changed[id] || {})[original.date] = true;
+    }
+    if (ev.recurrence && ev.recurrence.length) (masters[id] = masters[id] || []).push(ev);
+  });
+  components.forEach(function (ev) {
+    const title = String(ev.summary || '').trim();
+    if (!title || !ev.start) return;
+    const startDate = String(ev.start.date || ev.start.dateTime || '').slice(0, 10);
+    if (!startDate) return;
+    // 여러 날 행사면 날짜마다 표시 (종일 행사의 종료일, 자정에 끝나는 날은 제외)
+    let endDate = startDate;
+    if (ev.end && ev.end.date) endDate = addDaysISO_(ev.end.date, -1);
+    else if (ev.end && ev.end.dateTime) {
+      const end = String(ev.end.dateTime);
+      endDate = end.slice(0, 10);
+      if (end.slice(11, 16) === '00:00' && endDate > startDate) endDate = addDaysISO_(endDate, -1);
+    }
+    if (endDate < startDate) endDate = startDate;
+    const id = ev.eventId || (ev.summary + '|' + JSON.stringify(ev.start));
+    // 원본이 하나일 때만 펼친다 (웍스가 이미 날짜별로 나눠 줬다면 그대로 쓴다)
+    if (!ev.recurrence || !ev.recurrence.length || masters[id].length > 1) { add(startDate, endDate, title); return; }
+    const length = daysBetween_(startDate, endDate);
+    const time = ev.start.dateTime ? String(ev.start.dateTime).slice(11, 16).replace(':', '') : '';
+    let dates = recurrenceDates_(ev.recurrence, startDate, time, addDaysISO_(first, -length), last);
+    if (!dates) {
+      Logger.log('지원하지 않는 반복 규칙이라 첫 날짜만 표시: ' + title + ' ' + ev.recurrence.join(' '));
+      add(startDate, endDate, title);
+      return;
+    }
+    dates = dates.filter(function (date) { return !(changed[id] && changed[id][date]); });
+    Logger.log('반복 일정 ‘' + title + '’ → 이번 기간 ' + dates.length + '회 (' + ev.recurrence.join(' ') + ')');
+    dates.forEach(function (date) {
+      const to = addDaysISO_(date, length);
+      add(date, to < last ? to : last, title);
+    });
+  });
   return out;
+}
+
+function isoDay_(iso) { return Math.round(Date.parse(iso + 'T00:00:00Z') / 86400000); }
+function dayISO_(day) { return new Date(day * 86400000).toISOString().slice(0, 10); }
+function addDaysISO_(iso, n) { return dayISO_(isoDay_(iso) + n); }
+function daysBetween_(a, b) { return isoDay_(b) - isoDay_(a); }
+
+/** '20261225T080000', 'TZID=Asia/Seoul:20261225T080000', '...Z' 등을 서울 기준 { date, time }으로 */
+function icalTime_(text) {
+  const m = String(text).trim().match(/(\d{4})-?(\d{2})-?(\d{2})(?:T(\d{2}):?(\d{2})(?::?\d{2})?(Z)?)?$/);
+  if (!m) return null;
+  if (!m[6]) return { date: m[1] + '-' + m[2] + '-' + m[3], time: m[4] ? m[4] + m[5] : '' };
+  const kst = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] + 9, +m[5])).toISOString();
+  return { date: kst.slice(0, 10), time: kst.slice(11, 13) + kst.slice(14, 16) };
+}
+
+/** 반복 규칙에서 from~last 사이의 시작 날짜 목록. 해석할 수 없는 규칙이면 null */
+function recurrenceDates_(lines, startDate, startTime, from, last) {
+  const WEEK = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  let rule = null;
+  const excluded = {}, extra = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = String(lines[i]).trim();
+    const colon = line.indexOf(':');
+    const name = line.slice(0, colon).split(';')[0].toUpperCase();
+    const value = line.slice(colon + 1);
+    if (name === 'RRULE') {
+      if (rule) return null;
+      rule = {};
+      value.split(';').forEach(function (part) {
+        const pair = part.split('=');
+        if (pair[0]) rule[pair[0].toUpperCase()] = String(pair[1] || '').toUpperCase();
+      });
+    } else if (name === 'EXDATE' || name === 'RDATE') {
+      value.split(',').forEach(function (v) {
+        const t = icalTime_(v);
+        if (!t) return;
+        if (name === 'EXDATE') excluded[t.date] = true; else extra.push(t.date);
+      });
+    }
+  }
+  if (!rule) return null;
+  const known = ['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'BYDAY', 'BYMONTHDAY', 'BYMONTH', 'BYSETPOS', 'WKST'];
+  if (Object.keys(rule).some(function (k) { return known.indexOf(k) < 0; })) return null;
+  const freq = rule.FREQ;
+  if (['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'].indexOf(freq) < 0) return null;
+  const interval = Number(rule.INTERVAL || 1);
+  const count = rule.COUNT ? Number(rule.COUNT) : Infinity;
+  const until = rule.UNTIL ? icalTime_(rule.UNTIL) : null;
+  if (!(interval >= 1) || (rule.UNTIL && !until)) return null;
+  const list = function (key) { return rule[key] ? rule[key].split(',') : []; };
+  const byDay = [];
+  for (let i = 0; i < list('BYDAY').length; i++) {
+    const m = list('BYDAY')[i].match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);
+    if (!m) return null;
+    byDay.push({ nth: m[1] ? Number(m[1]) : 0, dow: WEEK.indexOf(m[2]) });
+  }
+  const byMonthDay = list('BYMONTHDAY').map(Number);
+  const byMonth = list('BYMONTH').map(Number);
+  const bySetPos = list('BYSETPOS').map(Number);
+  if (bySetPos.length && freq !== 'MONTHLY' && freq !== 'YEARLY') return null;
+  if (freq === 'YEARLY' && byDay.length && !byMonth.length) return null;
+  if ((freq === 'DAILY' || freq === 'WEEKLY') && byDay.some(function (d) { return d.nth; })) return null;
+
+  const parts = function (day) {
+    const d = new Date(day * 86400000);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), dow: d.getUTCDay() };
+  };
+  const startDay = isoDay_(startDate), lastDay = isoDay_(last);
+  const s = parts(startDay);
+
+  // 한 달 안에서 규칙에 맞는 날
+  const inMonth = function (y, m) {
+    const head = Date.UTC(y, m - 1, 1) / 86400000;
+    const size = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    let days = [];
+    for (let d = 1; d <= size; d++) {
+      const dow = parts(head + d - 1).dow;
+      if (byMonthDay.length && !byMonthDay.some(function (n) { return n > 0 ? n === d : size + n + 1 === d; })) continue;
+      if (byDay.length && !byDay.some(function (w) {
+        if (w.dow !== dow) return false;
+        if (!w.nth) return true;
+        return w.nth > 0 ? Math.ceil(d / 7) === w.nth : Math.floor((size - d) / 7) + 1 === -w.nth;
+      })) continue;
+      if (!byMonthDay.length && !byDay.length && d !== s.d) continue;
+      days.push(head + d - 1);
+    }
+    if (bySetPos.length) {
+      days = days.filter(function (day, i) {
+        return bySetPos.indexOf(i + 1) >= 0 || bySetPos.indexOf(i - days.length) >= 0;
+      });
+    }
+    return days;
+  };
+
+  // k번째 주기(일·주·달·해)의 { 시작일, 후보 날짜 }
+  const wkst = Math.max(0, WEEK.indexOf(rule.WKST || 'MO'));
+  const period = function (k) {
+    if (freq === 'DAILY') {
+      const day = startDay + k * interval, p = parts(day);
+      const ok = (!byDay.length || byDay.some(function (w) { return w.dow === p.dow; }))
+        && (!byMonth.length || byMonth.indexOf(p.m) >= 0)
+        && (!byMonthDay.length || byMonthDay.indexOf(p.d) >= 0);
+      return { head: day, days: ok ? [day] : [] };
+    }
+    if (freq === 'WEEKLY') {
+      const head = startDay - ((s.dow - wkst + 7) % 7) + 7 * interval * k;
+      const dows = byDay.length ? byDay.map(function (w) { return w.dow; }) : [s.dow];
+      const days = dows.map(function (dow) { return head + ((dow - wkst + 7) % 7); })
+        .sort(function (a, b) { return a - b; })
+        .filter(function (day) { return !byMonth.length || byMonth.indexOf(parts(day).m) >= 0; });
+      return { head: head, days: days };
+    }
+    if (freq === 'MONTHLY') {
+      const index = s.y * 12 + (s.m - 1) + k * interval;
+      const y = Math.floor(index / 12), m = (index % 12) + 1;
+      return { head: Date.UTC(y, m - 1, 1) / 86400000, days: !byMonth.length || byMonth.indexOf(m) >= 0 ? inMonth(y, m) : [] };
+    }
+    const y = s.y + k * interval;
+    const months = byMonth.length ? byMonth.slice().sort(function (a, b) { return a - b; }) : [s.m];
+    let days = [];
+    months.forEach(function (m) { days = days.concat(inMonth(y, m)); });
+    return { head: Date.UTC(y, 0, 1) / 86400000, days: days };
+  };
+
+  const result = {};
+  let made = 0;
+  const take = function (day) {
+    const date = dayISO_(day);
+    if (made >= count) return false;
+    if (until && (date > until.date || (date === until.date && until.time && startTime > until.time))) return false;
+    made++; // 뺀 날도 횟수에는 들어간다
+    if (date >= from && day <= lastDay && !excluded[date]) result[date] = true;
+    return true;
+  };
+  take(startDay); // 시작일은 항상 첫 번째
+  for (let k = 0, more = true; more && k < 40000; k++) {
+    const p = period(k);
+    if (p.head > lastDay) break;
+    for (let i = 0; i < p.days.length && more; i++) {
+      if (p.days[i] > startDay) more = take(p.days[i]);
+    }
+  }
+  extra.forEach(function (date) { if (date >= from && date <= last && !excluded[date]) result[date] = true; });
+  return Object.keys(result).sort();
 }
 
 /** 아침 불러오기 + 동기화를 한 번에 실행 (트리거가 이 함수를 부릅니다) */
@@ -137,11 +327,22 @@ function syncAllToDashboard(e) {
 // ------------------------------------------------------------------
 
 function syncEventsToFirestore(events) {
+  var cutoff = Utilities.formatDate(
+    new Date(Date.now() - 7 * 24 * 60 * 60 * 1000), 'Asia/Seoul', 'yyyy-MM-dd');
+  var existing = firestoreIdsSince_('events', 'date', cutoff);
+  // 웍스가 일시적으로 빈 목록을 주면 행사가 통째로 사라지므로 지우지 않는다
+  if (!events.length && existing.length >= 3) {
+    throw new Error('웍스에서 일정이 0건으로 와서 기존 행사 ' + existing.length + '건을 지우지 않았어요.');
+  }
+  var have = {};
+  existing.forEach(function (id) { have[id] = true; });
   var keepIds = {};
   events.forEach(function (ev) {
     if (!ev.date || !ev.title) return;
     var id = eventDocId_(ev);
     keepIds[id] = true;
+    // 문서 ID가 날짜+제목이라 이미 있으면 내용이 같다. 새 것만 쓴다
+    if (have[id]) return;
     firestorePatch_('events/' + id, {
       date: ev.date,
       title: ev.title,
@@ -149,9 +350,7 @@ function syncEventsToFirestore(events) {
     });
   });
   // 이번 동기화에 없는 최근 행사는 삭제 (취소·변경 반영)
-  var cutoff = Utilities.formatDate(
-    new Date(Date.now() - 7 * 24 * 60 * 60 * 1000), 'Asia/Seoul', 'yyyy-MM-dd');
-  firestoreIdsSince_('events', 'date', cutoff).forEach(function (id) {
+  existing.forEach(function (id) {
     if (!keepIds[id]) firestoreDelete_('events/' + id);
   });
 }
@@ -159,6 +358,10 @@ function syncEventsToFirestore(events) {
 function syncDriveFoldersToFirestore() {
   var folderId = PropertiesService.getScriptProperties().getProperty('DRIVE_FOLDER_ID');
   if (!folderId) return; // 폴더를 정하지 않았으면 건너뜀
+  if (foldersManagedByAdmin_()) {
+    Logger.log('설정에서 폴더를 직접 관리하고 있어 자동 가져오기를 건너뜀');
+    return;
+  }
 
   // 공유드라이브 상위 폴더 중 앞의 4개만 대시보드에 표시
   var parent = DriveApp.getFolderById(folderId);
@@ -203,6 +406,17 @@ function syncDriveFoldersToFirestore() {
       firestoreDelete_('driveFolders/' + id);
     }
   });
+}
+
+/** 설정(settings/app)의 foldersManual. 읽지 못하면 오류를 내서 폴더를 건드리지 않는다 */
+function foldersManagedByAdmin_() {
+  try {
+    var fields = firestoreFetch_('get', 'settings/app', null).fields || {};
+    return Boolean(fields.foldersManual && fields.foldersManual.booleanValue);
+  } catch (err) {
+    if (String(err.message).indexOf('(404)') >= 0) return false; // 설정을 아직 저장한 적 없음
+    throw err;
+  }
 }
 
 function writeSyncMeta_() {
@@ -624,7 +838,12 @@ function fetchNeisMeal_(apiKey, officeCode, schoolCode, today) {
     '&MLSV_YMD=' + today.replace(/-/g, ''));
   var rows = json.mealServiceDietInfo && json.mealServiceDietInfo[1] &&
     json.mealServiceDietInfo[1].row;
-  if (!rows || !rows.length) return { menu: [], calories: '' };
+  if (!rows || !rows.length) {
+    // INFO-200은 '자료 없음'(방학·주말). 그 밖의 코드는 키·학교 코드 오류
+    var code = json.RESULT && json.RESULT.CODE;
+    if (code && code !== 'INFO-200') throw new Error(code + ' ' + json.RESULT.MESSAGE);
+    return { menu: [], calories: '' };
+  }
   var lunch = rows.filter(function (r) { return r.MMEAL_SC_NM === '중식'; })[0] || rows[0];
   var menu = String(lunch.DDISH_NM || '')
     .split(/<br\s*\/?>/i)

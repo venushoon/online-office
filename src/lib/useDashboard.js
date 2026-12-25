@@ -461,6 +461,7 @@ export function useDashboard() {
         });
         return;
       }
+      if (!navigator.onLine) throw new Error('인터넷 연결이 끊겨 있어요. 연결된 뒤 다시 눌러 주세요.');
       await fsWrite(async ({ collection, doc, getDocFromServer, getDocsFromServer, writeBatch, deleteField }, db) => {
         const batch = writeBatch(db);
         let dirty = false;
