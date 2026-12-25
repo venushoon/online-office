@@ -120,11 +120,14 @@ function SaveStatus({ online, unsynced, writeError, clearWriteError }) {
 }
 const nameOf = (who, email) => who.roster.find((m) => m.id === email)?.name || email || '';
 
+// 할일마다 '학급별 제출 받기'를 정한다. 값이 없는 예전 할일은 설정의 기본값을 따른다
+const usesClassCheck = (task, settings) => Boolean(task?.classCheck ?? settings.useClassCheck);
+
 /* ---------- 내가 볼 것: 아직 확인하지 않은 글 + 오늘·내일 마감 ---------- */
 const KIND_NAMES = {
   notices: '공지', tasks: '할일', documents: '공문', trips: '부재', meetings: '회의록', reservations: '예약',
 };
-function MyPanel({ data, actions, who, today, classes, useClassCheck }) {
+function MyPanel({ data, actions, who, today, classes, settings }) {
   const [openKey, setOpenKey] = useState('');
   const [busy, setBusy] = useState('');
   const tomorrow = addDays(today, 1);
@@ -132,7 +135,7 @@ function MyPanel({ data, actions, who, today, classes, useClassCheck }) {
     const targets = item.confirmTargets || [];
     const toConfirm = Boolean(item.confirmRequired) && (!targets.length || targets.includes(who.me))
       && !item.confirmations?.[who.me];
-    const submitted = useClassCheck && kind === 'tasks' && classes.every((c) => item.submissions?.[c.id]);
+    const submitted = kind === 'tasks' && usesClassCheck(item, settings) && classes.every((c) => item.submissions?.[c.id]);
     const due = kind !== 'notices' && !item.done && !submitted && (item.dueDate === today || item.dueDate === tomorrow);
     return { kind, item, toConfirm, due, key: `${kind}-${item.id}` };
   })).filter((r) => r.toConfirm || r.due)
@@ -731,6 +734,8 @@ export default function App() {
   if (!data) return <div className="gate"><p>불러오는 중이에요…</p></div>;
 
   const openModal = (kind, item = null, extra = {}) => setModal({ kind, item, ...extra });
+  // '내 학급'은 학급별 제출을 받는 할일이 있을 때만 필요하다
+  const showMyClass = Boolean(settings.useClassCheck) || (data.tasks || []).some((t) => t.classCheck && !t.deletedAt);
   // 확인 표시: 실연동은 로그인 계정, 데모는 보기 전환에 따른 예시 계정
   const who = {
     me: mode === 'firebase' ? user.email : (demoAdmin ? 'admin@demo' : 'me@demo'),
@@ -760,10 +765,10 @@ export default function App() {
                 className={demoAdmin ? 'active' : ''} onClick={() => setDemoAdmin(true)}>관리자</button>
             </div>
           )}
-          {settings.useClassCheck && memberClass && (
+          {showMyClass && memberClass && (
             <span className="class-select">내 학급 <b>{memberClass.label}</b></span>
           )}
-          {settings.useClassCheck && !memberClass && (
+          {showMyClass && !memberClass && (
             <label className="class-select">
               내 학급
               <select value={effectiveClass} onChange={(e) => { setMyClass(e.target.value); localStorage.setItem('online-office-my-class', e.target.value); }}>
@@ -794,7 +799,7 @@ export default function App() {
       {mode === 'firebase' && <SaveStatus {...saveState} />}
 
       <main className="board">
-        <MyPanel data={data} actions={actions} who={who} today={today} classes={classes} useClassCheck={settings.useClassCheck} />
+        <MyPanel data={data} actions={actions} who={who} today={today} classes={classes} settings={settings} />
         <div className="board-top">
           <NoticesPanel data={data} actions={actions} openModal={openModal} who={who} />
           <EventsPanel
@@ -863,7 +868,7 @@ const FIELD_NAMES = {
   title: '제목', body: '내용', dueDate: '날짜', date: '날짜', endDate: '끝나는 날짜', time: '시간', name: '이름',
   type: '구분', reason: '사유', place: '장소', substitute: '보결', pinned: '고정', attachments: '첨부',
   agendaItems: '안건', agenda: '안건', decision: '결정', done: '완료 상태',
-  confirmRequired: '확인 받기', confirmTargets: '확인 대상', room: '특별실', classLabel: '학급', purpose: '용도',
+  confirmRequired: '확인 받기', confirmTargets: '확인 대상', classCheck: '학급별 제출', room: '특별실', classLabel: '학급', purpose: '용도',
   startPeriodId: '교시', endPeriodId: '교시', start: '교시', end: '교시', startPeriodLabel: '교시', endPeriodLabel: '교시',
 };
 const MODAL_TITLES = {
@@ -889,6 +894,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
     attachments: item?.attachments || [],
     confirmRequired: Boolean(item?.confirmRequired), resetConfirm: false,
     confirmTargets: item?.confirmTargets?.length ? item.confirmTargets : null,
+    classCheck: usesClassCheck(item, settings),
     repeat: false, repeatUntil: '',
     type: item?.type || '출장', substitute: item?.substitute || '', endDate: item?.endDate || '',
     agendaItems: item?.agendaItems?.length ? item.agendaItems.map((a) => ({ ...a }))
@@ -936,6 +942,7 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
     } else if (kind === 'tasks') {
       payload = {
         title: form.title.trim(), dueDate: form.dueDate, attachments: form.attachments, confirmRequired: form.confirmRequired,
+        classCheck: form.classCheck,
         ...(editing ? {} : { targetClasses: classes.map((c) => c.id), submissions: {} }),
       };
     } else if (kind === 'documents') {
@@ -1028,7 +1035,9 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
       if (editing && form.resetConfirm) payload = { ...payload, confirmations: {} };
       if (editing) {
         // 바꾼 칸만 저장한다. 예약은 방·날짜·교시가 한 묶음이라 전부 쓴다
-        const keys = kind === 'reservations' ? Object.keys(payload) : changedKeys(item, payload);
+        // 값이 없는 예전 할일은 창에 보였던 값과 비교해야, 끈 것은 저장되고 안 건드린 것은 그대로 남는다
+        const shown = kind === 'tasks' ? { ...item, classCheck: openedForm.classCheck } : item;
+        const keys = kind === 'reservations' ? Object.keys(payload) : changedKeys(shown, payload);
         const patch = { ...Object.fromEntries(keys.map((k) => [k, payload[k]])), updatedBy: who.me, updatedAt: nowStamp() };
         let base = item;
         while (keys.length) {
@@ -1065,6 +1074,11 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
           <input autoFocus value={form.title} required placeholder="할일 이름 (예: 겨울방학 계획서 제출)" onChange={(e) => set({ title: e.target.value })} />
           <label className="field-label">날짜
             <input type="date" value={form.dueDate} required onChange={(e) => set({ dueDate: e.target.value })} />
+          </label>
+          <label className="check-toggle">
+            <input type="checkbox" checked={form.classCheck} onChange={(e) => set({ classCheck: e.target.checked })} />
+            학급별 제출 받기
+            <span className="check-toggle-note">낸 학급을 칩으로 표시해요</span>
           </label>
         </>)}
         {kind === 'documents' && (<>
@@ -1324,7 +1338,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
   const isOverdue = (item) => !item.done && item.dueDate < today && item.dueDate >= addDays(today, -OVERDUE_DAYS);
   const overdue = [
     ...tasks.filter((t) => isOverdue(t)
-      && !(settings.useClassCheck && classes.every((c) => t.submissions?.[c.id]))).map((t) => ({ kind: 'task', ...t })),
+      && !(usesClassCheck(t, settings) && classes.every((c) => t.submissions?.[c.id]))).map((t) => ({ kind: 'task', ...t })),
     ...documents.filter(isOverdue).map((d) => ({ kind: 'document', ...d })),
   ].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const moveAnchor = (dir) => {
@@ -1345,17 +1359,18 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
 
   const renderTask = (item) => {
     const done = classes.filter((c) => item.submissions?.[c.id]).length;
+    const classCheck = usesClassCheck(item, settings);
     return (
       <div key={`task-${item.id}`} className={`cell-item cell-task${item.done ? ' is-done' : ''}`}>
         <div className="cell-item-head">
           <DoneCheck kind="tasks" item={item} who={who} actions={actions} />
           <strong title={item.title}>{item.title}</strong>
-          {settings.useClassCheck && <span className="cell-meta">{done}/{classes.length} 제출</span>}
+          {classCheck && <span className="cell-meta">{done}/{classes.length} 제출</span>}
           {itemActions('tasks', item)}
         </div>
         <AttachmentList attachments={item.attachments} compact />
         <ConfirmBar kind="tasks" item={item} who={who} actions={actions} />
-        {settings.useClassCheck && (
+        {classCheck && (
           <SubmissionChips task={item} actions={actions} classes={classes} myClass={myClass} />
         )}
       </div>
@@ -1467,7 +1482,7 @@ function EventsPanel({ data, actions, openModal, settings, classes, myClass, who
                 </div>
               );
             })}
-            {settings.useClassCheck && (
+            {weekRows.some((date) => (byDate[date] || []).some((i) => i.kind === 'task' && usesClassCheck(i, settings))) && (
               <p className="hint">제출 체크는 학급 칩을 눌러 표시해 주세요.</p>
             )}
           </div>
@@ -2068,8 +2083,8 @@ function SettingsModal({ data, actions, mode, onClose }) {
           <label className="check-toggle">
             <input type="checkbox" checked={draft.useClassCheck}
               onChange={(e) => set({ useClassCheck: e.target.checked })} />
-            학급별 제출 체크 사용
-            <span className="check-toggle-note">켜면 할일마다 학급별 제출 칩이 보여요. 학급이 많으면 꺼 두는 편이 보기 좋아요</span>
+            학급별 제출 받기를 기본으로 켜기
+            <span className="check-toggle-note">할일마다 추가·수정 창에서 따로 켜고 끌 수 있어요. 켜 두면 따로 정하지 않은 할일에 학급 칩이 보여요</span>
           </label>
           <ClassEditor classes={draft.classes} original={openedDraft.classes}
             onChange={(classes) => set({ classes })} />

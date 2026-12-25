@@ -7,8 +7,8 @@
   (시간·장소는 저장·표시하지 않음), 요일 | 행사명 | 할일 | 공문 안내 열 구조
   (공문은 마감일·첨부, 오늘·내일 마감은 강조, 끝난 할일·공문은 체크해 완료 표시,
   완료 안 된 지난 것은 최근 90일까지 ‘마감 지남’에 모아 표시)
-- 추가·수정 입력은 모달로 하고, 상단 설정 메뉴(관리자만)에서 학급별 제출 체크
-  사용 여부(기본 꺼짐)·학급 목록·특별실·폴더·학교 이름·관리자 명단·동기화 상태를 관리
+- 추가·수정 입력은 모달로 하고, 상단 설정 메뉴(관리자만)에서 학급별 제출 받기
+  기본값(기본 꺼짐)·학급 목록·특별실·폴더·학교 이름·관리자 명단·동기화 상태를 관리
 - 사진·파일·링크 첨부 (이달 공지·할일·공문 안내)
 - 교직원 출장현황, 특별실 예약현황판(시정표 교시 단위 예약), 회의록 안건·결정
 - 하단 공유드라이브 폴더 4개 바로가기 (업무자료·학급운영·행사사진·양식모음 등)
@@ -87,7 +87,7 @@ Firestore → 데이터 → 컬렉션 시작: `members`
 | --- | --- |
 | `role` | `admin`(설정 접근 가능) / `member` 중 하나 |
 | `name` | `김교사` |
-| `classId` | 담임 학급 ID(학급별 제출 체크를 켰을 때 내 학급 표시용). 비워도 돼요 |
+| `classId` | 담임 학급 ID(학급별 제출을 받는 할일이 있을 때 내 학급 표시용). 비워도 돼요 |
 
 처음에는 본인 계정을 `admin`으로 등록해 로그인되는지 확인한 뒤 나머지를 추가하세요.
 관리자 추가는 대시보드 설정의 관리자 명단에서도 할 수 있어요.
@@ -153,14 +153,14 @@ jobs:
 | --- | --- | --- |
 | `events` | 날짜별 행사 `{date, title}` — 행사명만 저장 | Apps Script |
 | `notices` | 이달의 공지(한 달 공지사항) `{date, title, body, pinned, attachments[]}` | 구성원 전원 |
-| `tasks` | 날짜별 할일 `{title, dueDate, submissions{학급: bool}, attachments[]}` — 제출 체크 칩은 설정에서 학급별 제출 체크를 켰을 때만 표시 | 구성원 전원 |
+| `tasks` | 날짜별 할일 `{title, dueDate, classCheck, submissions{학급: bool}, attachments[]}` — 제출 체크 칩은 `classCheck`가 켜진 할일에만 표시(값이 없는 예전 할일은 설정의 기본값을 따름) | 구성원 전원 |
 | `documents` | 공문 안내 `{title, dueDate(마감일), body, attachments[], done, doneBy, doneAt}` — 오늘·내일 마감은 강조, `done`이면 완료(할일도 같음) | 구성원 전원 |
 | `trips` | 출장 `{date, name, reason, place, time}` | 구성원 전원 |
 | `reservations` | 특별실 예약 `{room, date, startPeriodId, endPeriodId, startPeriodLabel, endPeriodLabel, start, end, classLabel, purpose}` — 시작 교시~종료 교시로 예약하고 현황판에도 교시로 표시(예: 1교시, 1~2교시). `start`/`end`는 겹침 검사용 교시 시각. 시간 단위 옛 예약은 시정표 교시로 환산해 표시 | 구성원 누구나 추가 |
 | `meetings` | 회의록 `{date, title, agenda, decision, done}` | 구성원 전원 |
 | `driveFolders` | 공유드라이브 폴더 4개 `{name, url, order, manual}` | Apps Script가 상위 폴더 동기화, 이름·링크는 관리자가 설정에서 수정 가능(수정한 폴더는 `manual` 표시로 동기화가 덮지 않음) |
 | `members` | 허용 명단 `{role, name, classId}` (문서 ID=이메일) | admin |
-| `settings/app` | 학교 이름·기본 보기·학급별 제출 체크 사용 여부·학급 목록·특별실 목록·시정표·관리자 명단·공공데이터 표시 설정 `{schoolName, defaultEventView, useClassCheck, classes[], rooms[], periods[{id, label, start, end}], admins[], adminEmails[], publicData{showWeather, showAir, showMeal, regionName, gridX, gridY, uvAreaNo, educationOfficeCode, schoolCode}}` — API 키는 저장하지 않음 | admin(설정 화면) |
+| `settings/app` | 학교 이름·기본 보기·학급별 제출 받기 기본값·학급 목록·특별실 목록·시정표·관리자 명단·공공데이터 표시 설정 `{schoolName, defaultEventView, useClassCheck, classes[], rooms[], periods[{id, label, start, end}], admins[], adminEmails[], publicData{showWeather, showAir, showMeal, regionName, gridX, gridY, uvAreaNo, educationOfficeCode, schoolCode}}` — API 키는 저장하지 않음 | admin(설정 화면) |
 | `publicData/today` | 오늘 날씨·대기질·급식 `{date, weather{condition, temp, minTemp, maxTemp, pop, humidity, windSpeed, feelsLike, uvIndex}, air{grade, regionName, pm10{value, grade}, pm25{value, grade}, o3{value, grade}, no2{value, grade}}, meal{menu[], calories}, updatedAt}` | Apps Script |
 | `meta/sync` | 마지막 동기화 시각 `{lastSyncAt}` | Apps Script |
 
@@ -168,7 +168,7 @@ jobs:
 특별실 예약은 설정의 시정표(교시별 시작·종료 시각 수동 입력)를 기준으로 해요.
 기본값은 초등학교 40분 수업 예시(1교시 09:00~09:40 등)이고, 중학교 45분·고등학교
 50분처럼 학교 시정에 맞게 교시를 추가·삭제·편집하면 돼요.
-학급별 제출 체크는 설정에서 켰을 때만 학급 목록 편집과 제출 칩이 보여요(기본 꺼짐).
+학급별 제출은 할일을 추가·수정할 때 ‘학급별 제출 받기’로 글마다 켜요. 설정에서는 기본값만 정해요(기본 꺼짐).
 
 ## 공공데이터(날씨·대기질·급식)
 
