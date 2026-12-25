@@ -5,7 +5,7 @@ import { useDashboard, nowStamp, OVERDUE_DAYS, TRASH_DAYS } from './lib/useDashb
 import { CLASSES, ROOMS, DEFAULT_PERIODS } from './lib/seed.js';
 import {
   DAY_NAMES, todayISO, weekDates, monthCells, addDays,
-  formatKoreanDate, formatFullDate, isSyncStale,
+  formatKoreanDate, formatFullDate, isSyncStale, uid,
 } from './lib/date.js';
 import {
   MAX_PHOTOS, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_DRIVE_FILE_BYTES,
@@ -1145,6 +1145,8 @@ function ItemModal({ modal, data, actions, settings, classes, who, today, getIdT
             <select value={form.classLabel} onChange={(e) => set({ classLabel: e.target.value })}>
               {classes.map((c) => <option key={c.id} value={c.label}>{c.label}</option>)}
               <option value="업무지원팀">업무지원팀</option>
+              {form.classLabel !== '업무지원팀' && !classes.some((c) => c.label === form.classLabel)
+                && <option value={form.classLabel}>{form.classLabel}</option>}
             </select>
           </label>
           <input value={form.purpose} placeholder="용도 (선택)" onChange={(e) => set({ purpose: e.target.value })} />
@@ -1660,7 +1662,98 @@ function DrivePanel({ data, mode }) {
   );
 }
 
-/* ---------- 학년×반으로 학급 목록 만들기 ---------- */
+/* ---------- 학급 설정: 학년·반을 골라 추가 ---------- */
+const GRADES = ['유치원', '1학년', '2학년', '3학년', '4학년', '5학년', '6학년'];
+const MAX_BAN = 15;
+// 목록에서 끼워 넣을 자리를 찾는 학년 순서. 유치원 0, 'N학년' N, 그 밖의 이름은 맨 뒤
+const gradeRank = (label) => {
+  if (label.trim().startsWith('유치원')) return 0;
+  const found = label.match(/^\s*(\d+)\s*학년/);
+  return found ? Number(found[1]) : 99;
+};
+const sameClassName = (a, b) => a.replace(/\s/g, '') === b.replace(/\s/g, '');
+// 그 학년이 아직 없으면 0(반 없음), 있으면 가장 큰 반 번호의 다음
+function nextBan(classes, grade) {
+  const used = classes.filter((c) => gradeRank(c.label) === gradeRank(grade))
+    .map((c) => Number(c.label.match(/(\d+)\s*반/)?.[1] || 0));
+  return used.length ? Math.min(MAX_BAN, Math.max(...used) + 1) : 0;
+}
+// 같은 학년 마지막 뒤에, 그 학년이 없으면 다음 학년 앞에 넣는다
+function insertClass(classes, item) {
+  const rank = gradeRank(item.label);
+  let at = classes.reduce((last, c, i) => (gradeRank(c.label) === rank ? i + 1 : last), -1);
+  if (at < 0) {
+    const next = classes.findIndex((c) => gradeRank(c.label) > rank);
+    at = next < 0 ? classes.length : next;
+  }
+  return [...classes.slice(0, at), item, ...classes.slice(at)];
+}
+
+function ClassEditor({ classes, onChange }) {
+  const [grade, setGrade] = useState(GRADES[1]);
+  const [picked, setPicked] = useState(null); // null이면 다음 반 번호를 자동으로 고름
+  const [note, setNote] = useState('');
+  const [focusId, setFocusId] = useState('');
+  const gridRef = useRef(null);
+  const ban = picked ?? nextBan(classes, grade);
+
+  const swap = (i, dir) => {
+    const j = i + dir;
+    if (j < 0 || j >= classes.length) return;
+    const next = [...classes];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+  const add = () => {
+    const label = ban ? `${grade} ${ban}반` : grade;
+    if (classes.some((c) => sameClassName(c.label, label))) { setNote(`‘${label}’ 학급은 이미 있어요.`); return; }
+    const id = `c${uid()}`;
+    onChange(insertClass(classes, { id, label }));
+    setPicked(null);
+    setNote('');
+    // 목록이 안에서 스크롤될 때 새 칸이 보이게
+    requestAnimationFrame(() => [...(gridRef.current?.children || [])]
+      .find((el) => el.dataset.id === id)?.scrollIntoView({ block: 'nearest' }));
+  };
+  const addBlank = () => {
+    const id = `c${uid()}`;
+    onChange([...classes, { id, label: '' }]);
+    setFocusId(id);
+    setNote('');
+  };
+
+  return (
+    <>
+      <div className="class-grid" ref={gridRef}>
+        {classes.map((c, i) => (
+          <div className="class-tile" key={c.id} data-id={c.id}>
+            <input value={c.label} aria-label="학급 이름" placeholder="예: 3학년 2반" autoFocus={c.id === focusId}
+              onChange={(e) => onChange(classes.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+            <button type="button" className="btn btn-mini" aria-label={`${c.label} 앞으로`} onClick={() => swap(i, -1)}>‹</button>
+            <button type="button" className="btn btn-mini" aria-label={`${c.label} 뒤로`} onClick={() => swap(i, 1)}>›</button>
+            <button type="button" className="btn btn-mini" aria-label={`${c.label} 삭제`}
+              onClick={() => onChange(classes.filter((_, j) => j !== i))}>×</button>
+          </div>
+        ))}
+      </div>
+      <div className="class-add">
+        <select aria-label="추가할 학년" value={grade}
+          onChange={(e) => { setGrade(e.target.value); setPicked(null); setNote(''); }}>
+          {GRADES.map((g) => <option key={g} value={g}>{g}</option>)}
+        </select>
+        <select aria-label="추가할 반" value={ban}
+          onChange={(e) => { setPicked(Number(e.target.value)); setNote(''); }}>
+          <option value={0}>반 없음</option>
+          {Array.from({ length: MAX_BAN }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}반</option>)}
+        </select>
+        <button type="button" className="btn btn-small" onClick={add}>추가</button>
+        <button type="button" className="btn btn-small" onClick={addBlank}>직접 입력</button>
+        {note && <span className="settings-note" role="status">{note}</span>}
+      </div>
+    </>
+  );
+}
+
 /* ---------- 설정 (관리자만) ---------- */
 function SettingsModal({ data, actions, mode, onClose }) {
   const s = data.settings || {};
@@ -1916,16 +2009,7 @@ function SettingsModal({ data, actions, mode, onClose }) {
             학급별 제출 체크 사용
             <span className="check-toggle-note">켜면 할일마다 학급별 제출 칩이 보여요. 학급이 많으면 꺼 두는 편이 보기 좋아요</span>
           </label>
-          <>
-            {draft.classes.map((c, i) => listRow(c.id,
-              <input value={c.label} aria-label="학급 이름" placeholder="예: 3학년 2반"
-                onChange={(e) => set({ classes: draft.classes.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />,
-              () => set({ classes: draft.classes.filter((_, j) => j !== i) }),
-              () => set({ classes: move(draft.classes, i, -1) }),
-              () => set({ classes: move(draft.classes, i, 1) })))}
-            <button type="button" className="btn btn-small settings-add"
-              onClick={() => set({ classes: [...draft.classes, { id: `c${Date.now()}`, label: '' }] })}>학급 추가</button>
-          </>
+          <ClassEditor classes={draft.classes} onChange={(classes) => set({ classes })} />
         </fieldset>
           </>)}
         </div>
